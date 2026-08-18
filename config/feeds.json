@@ -1,0 +1,30 @@
+{
+  "_comment": "Flux RSS/Atom collectés par le Content Engine. Ajouter ou retirer une entrée ici suffit — aucun code à toucher. Vérifiés en réel le 2026-08-18.",
+  "feeds": [
+    {
+      "name": "Frandroid",
+      "url": "https://www.frandroid.com/feed",
+      "enabled": true
+    },
+    {
+      "name": "Numerama",
+      "url": "https://www.numerama.com/feed/",
+      "enabled": true
+    },
+    {
+      "name": "Les Numériques",
+      "url": "https://www.lesnumeriques.com/rss.xml",
+      "enabled": true
+    },
+    {
+      "name": "01net",
+      "url": "https://www.01net.com/actualites/feed/",
+      "enabled": false
+    },
+    {
+      "name": "Journal du Geek",
+      "url": "https://www.journaldugeek.com/feed/",
+      "enabled": false
+    }
+  ]
+}

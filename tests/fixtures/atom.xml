@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Flux Atom de test</title>
+  <link href="https://atom.test/"/>
+  <updated>2026-08-18T16:20:00+02:00</updated>
+  <entry>
+    <title>Une tablette milieu de gamme sous les 300 €</title>
+    <link href="https://atom.test/tablette/n260553.html"/>
+    <id>tag:atom.test,2004:2/260553</id>
+    <updated>2026-08-18T16:20:00+02:00</updated>
+    <summary>Résumé fourni par le flux Atom.</summary>
+    <content type="html" xml:lang="fr">&lt;p&gt;ARTICLE COMPLET — ne doit pas finir dans excerpt.&lt;/p&gt;</content>
+  </entry>
+  <entry>
+    <title>Un PC portable pour la retouche photo</title>
+    <link href="https://atom.test/pc/n260554.html"/>
+    <id>tag:atom.test,2004:2/260554</id>
+    <updated>2026-08-17T09:00:00+02:00</updated>
+    <summary>Deuxième résumé Atom.</summary>
+  </entry>
+</feed>

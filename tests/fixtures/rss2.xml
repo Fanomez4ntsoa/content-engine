@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+  <channel>
+    <title>Flux RSS 2.0 de test</title>
+    <link>https://exemple.test/</link>
+    <description>Fixture calquée sur la structure réelle de Frandroid / Numerama.</description>
+    <item>
+      <title>Un smartphone reconditionné à 199 €</title>
+      <link>https://exemple.test/mobile/1234_smartphone-reconditionne?utm_source=rss&amp;utm_medium=feed</link>
+      <pubDate>Tue, 18 Aug 2026 13:52:58 +0000</pubDate>
+      <guid>https://exemple.test/mobile/1234_smartphone-reconditionne</guid>
+      <description><![CDATA[<p>Le constructeur annonce un mod&egrave;le &agrave; petit prix.</p>]]></description>
+      <content:encoded><![CDATA[<p>ARTICLE COMPLET — ce champ ne doit JAMAIS finir dans excerpt.</p><p>Paragraphe deux.</p>]]></content:encoded>
+    </item>
+    <item>
+      <title>Réparer son écran : ce qui change en 2026</title>
+      <link>https://exemple.test/reparation/5678_reparer-son-ecran/</link>
+      <pubDate>Mon, 17 Aug 2026 08:00:00 +0000</pubDate>
+      <guid>https://exemple.test/reparation/5678_reparer-son-ecran/</guid>
+      <description>Les pièces détachées deviennent obligatoires pendant sept ans.</description>
+    </item>
+    <item>
+      <title>Entrée sans lien exploitable</title>
+      <pubDate>Mon, 17 Aug 2026 07:00:00 +0000</pubDate>
+      <description>Cette entrée n'a ni link ni guid : elle doit être écartée.</description>
+    </item>
+  </channel>
+</rss>
