@@ -102,8 +102,8 @@ agent unique en dur).
 
 ## Décision d'architecture à respecter — Personas éditoriales (NE PAS implémenter maintenant)
 
-Un document dédié existe : `lpdp-personas-virtuelles-animation-communaute.md`
-(dans le projet Laravel). À lire au moment de concevoir le CE-Lot 3 (LLM) et
+Un document dédié existe : `docs/lpdp-personas-virtuelles-animation-communaute.md`
+(versionné dans CE dépôt). À lire au moment de concevoir le CE-Lot 3 (LLM) et
 CE-Lot 4 (pipeline), PAS avant.
 
 **Le principe.** Ne pas se contenter d'un seul compte visible « LPDP Actu (agent
