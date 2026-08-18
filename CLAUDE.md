@@ -84,7 +84,27 @@ SESSION.md           état vivant du projet
 
 `daily_cap` (défaut 5) porte sur la date de publication effective. Déposer 200 posts datés de demain ne contourne pas le plafond du jour. Chaque `npm run demo` en consomme 1.
 
-### 4. Le kill switch est un fail-safe, pas une panne
+### 4. La collecte n'est pas un envoi
+
+`npm run collect` écrit dans `storage/sources.db` et **ne contacte jamais le Gateway**.
+Aucun `SourceItem` n'est un contenu publiable : c'est une métadonnée de flux, pas un texte
+rédigé. Le passage de l'un à l'autre appartient au CE-Lot 3 (génération) puis 4 (pipeline).
+
+### 5. `excerpt` n'est pas l'article
+
+Les flux FR servent l'article ENTIER dans `content:encoded`. On ne conserve que la
+description, tronquée à 500 caractères. Ne pas « enrichir » l'extrait en allant chercher la
+page : le lot interdit tout scraping, et le contrat §8 fait porter l'attribution de source
+sur le `body` publié, pas sur une copie stockée.
+
+### 6. La déduplication porte sur l'URL, pas sur le texte
+
+`hash = SHA-256(url_normalisée)`. Un éditeur qui corrige un titre ou réécrit un chapô
+republie le MÊME article : hasher le texte en referait un item neuf à chaque retouche.
+Corollaire : deux URL distinctes vers un article syndiqué ne sont pas détectées — limite
+assumée, à traiter au CE-Lot 4 si elle se révèle gênante.
+
+### 7. Le kill switch est un fail-safe, pas une panne
 
 `automation_enabled: false` → tout `POST` répond **503**. C'est le comportement voulu. `GET /health` reste servi (il rapporte l'état, il ne le subit pas) : l'interroger avant de générer évite de dépenser du temps de LLM pour rien.
 
@@ -96,7 +116,8 @@ SESSION.md           état vivant du projet
 npm install
 npm test            # vitest, aucun réseau
 npm run typecheck   # tsc --noEmit
-npm run demo        # démonstration réelle contre le Gateway
+npm run demo        # CE-Lot 1 : démonstration réelle contre le Gateway
+npm run collect     # CE-Lot 2 : collecte réelle des flux vers storage/sources.db
 ```
 
 ---

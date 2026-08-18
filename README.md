@@ -4,8 +4,14 @@ Worker Node.js/TypeScript **indépendant** du projet Laravel « La Plateforme du
 Il ne parle à la plateforme que par l'API HTTPS privée **Automation Gateway**, en requêtes
 signées HMAC-SHA256. Aucun accès base de données, aucun SSH, aucun ORM.
 
-**Lot 1 — le tuyau, sans intelligence.** Ce lot contient uniquement de quoi déposer un
-contenu texte et lire l'état du Gateway. Ni collecte, ni RSS, ni LLM.
+**Où en est le projet.** Deux moitiés indépendantes, qui ne se parlent pas encore :
+
+- **CE-Lot 1 — le tuyau.** Déposer un contenu texte signé sur le Gateway, lire son état.
+- **CE-Lot 2 — la collecte.** Lire des flux RSS/Atom, normaliser en `SourceItem`, dédupliquer
+  en SQLite. Aucun envoi, aucun LLM.
+
+Le pont entre les deux (générer un contenu à partir d'une source, puis le déposer) appartient
+aux CE-Lots 3 et 4. Voir `SESSION.md` pour l'état courant.
 
 Contrat de référence : `docs/automation-api-contract.md` du projet Laravel (v1, figé).
 
@@ -33,8 +39,9 @@ cp .env.example .env   # puis renseigner les valeurs (voir ci-dessous)
 ## Commandes
 
 ```bash
-npm test        # tests unitaires (vitest) — aucun réseau requis
-npm run demo    # démonstration réelle contre le Gateway
+npm test         # tests unitaires (vitest) — aucun réseau requis
+npm run demo     # CE-Lot 1 : dépôt réel contre le Gateway
+npm run collect  # CE-Lot 2 : collecte réelle des flux vers storage/sources.db
 npm run typecheck
 ```
 
@@ -75,8 +82,23 @@ src/
   config.ts          Lecture de .env (API native Node)
   gateway-client.ts  depositPost() / health()
   demo.ts            Démonstration bout en bout
+  sources/           Collecte : format interne, flux, parsing, SQLite
+  collect.ts         Collecte réelle
+config/feeds.json    Liste des flux, éditable sans toucher au code
+storage/             Base SQLite locale (gitignoré)
 tests/
 ```
+
+## Collecte (CE-Lot 2)
+
+Les flux sont déclarés dans `config/feeds.json` — ajouter une source ne demande aucune
+modification de code. Chaque flux est traité indépendamment : un site hors ligne, servant du
+HTML ou un XML tronqué produit une ligne en erreur, et le tour continue.
+
+La déduplication est **déléguée à SQLite** (contrainte `UNIQUE` sur le hash), jamais à une
+comparaison applicative — même raisonnement que `automation_source_id` côté Gateway. Le hash
+est un `SHA-256` de l'URL normalisée (paramètres de suivi, fragment et slash final retirés) :
+relancer `npm run collect` ne réinsère rien.
 
 ## Codes de réponse
 
