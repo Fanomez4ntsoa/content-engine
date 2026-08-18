@@ -1,0 +1,148 @@
+# CLAUDE.md — Content Engine
+
+> Document de référence pour tout assistant IA intervenant sur ce dépôt.
+> Contexte **figé** : règles permanentes, frontière, pièges. Pour l'état vivant du projet
+> (lot en cours, dettes, prochaine étape), lire `SESSION.md`.
+> Pour l'interface avec la plateforme, lire `docs/CONTRACT.md` — **il prévaut sur ce fichier**.
+
+---
+
+## 0. Comportement attendu de l'assistant
+
+> Le projet est construit par lots : **un tuyau prouvé d'abord, l'intelligence ensuite.** C'est la méthode qui a produit le Gateway, elle s'applique ici à l'identique.
+
+1. **Ne pas supposer en silence.** Consigne ambiguë → nommer ce qui est flou et demander. Ne jamais choisir une interprétation sans le dire.
+2. **Code minimal.** Pas d'abstraction spéculative pour des besoins futurs (collecteurs, pipeline, files d'attente) tant que le lot ne les demande pas. Ce dépôt est jeune : chaque fichier doit se justifier aujourd'hui.
+3. **Le contrat prévaut sur la consigne.** En cas d'écart entre une demande et `docs/CONTRACT.md`, signaler l'écart avant d'implémenter. Le contrat est la source de vérité de l'interface, il est figé en v1.
+4. **Le réel prévaut sur le contrat.** Si le code du Gateway contredit sa propre doc, croire le code, et le dire.
+5. **Rien de destructif sans accord.** Écriture en base Laravel, suppression de posts, bascule du kill switch : demander d'abord.
+
+---
+
+## A. Vue d'ensemble
+
+- **Rôle** : worker Node.js/TypeScript qui dépose du contenu sur « La Plateforme du Portable » via l'Automation Gateway.
+- **Totalement indépendant** du projet Laravel. Dépôts séparés, cycles de vie séparés.
+- **Ce qu'il ne fait JAMAIS** : accéder à MySQL, utiliser SSH, utiliser un ORM, lire le code Laravel à l'exécution. Il ne connaît que l'API HTTPS signée.
+- **Stack** : Node LTS (≥ 20.11, développé sous 22.14), TypeScript strict, ESM. `fetch` et `crypto` natifs.
+- **Dépendance de production** : `zod` seulement.
+- **Dev** : `tsx` (exécution TS), `vitest` (tests).
+
+Le découpage en lots et l'avancement vivent dans `SESSION.md` — ne pas les dupliquer ici.
+Règle permanente en revanche : **un lot ne contient que ce qu'il annonce.** Le Lot 1 est le tuyau,
+sans IA ni collecte ; n'y ajouter ni RSS ni LLM parce que « ça servira au Lot 2 ».
+
+---
+
+## B. Structure
+
+```
+src/
+  signature.ts       HMAC-SHA256 — crypto natif, zéro dépendance
+  idempotency.ts     UUID v5 dérivé du contenu
+  contract.ts        types + schémas zod du contrat v1
+  config.ts          lecture de .env (API native Node, pas de dotenv)
+  gateway-client.ts  depositPost() / health()
+  demo.ts            démonstration bout en bout
+tests/               vitest, aucun réseau requis
+docs/CONTRACT.md     copie du contrat v1 (voir G)
+SESSION.md           état vivant du projet
+
+```
+
+---
+
+## C. Protocoles obligatoires
+
+1. **Branche de travail** : vérifier `git branch --show-current` avant toute modification. Ne jamais travailler sur `main`. Ne jamais pousser sans feu vert explicite.
+2. **Le corps brut, sérialisé UNE SEULE FOIS.** `const rawBody = JSON.stringify(payload)` — cette même chaîne sert à signer, à dériver la clé d'idempotence, et à constituer le corps HTTP. Passer un objet à `fetch` le re-sérialiserait : ordre des clés, espaces, échappement Unicode → octets différents de ceux signés → **401**. Le Gateway vérifie sur `$request->getContent()`, avant tout parsing.
+3. **Timestamp en secondes**, jamais en millisecondes : `Math.floor(Date.now() / 1000)`. Fenêtre anti-rejeu de 300 s côté Gateway — une horloge non synchronisée donne des 401 intermittents.
+4. **`Idempotency-Key` stable par contenu**, jamais aléatoire par tentative. UUID v5 dérivé du `rawBody`. Un retry après timeout réseau doit porter la même clé, sinon il crée un doublon.
+5. **Aucun secret dans le dépôt.** `AUTOMATION_SECRET` vit dans `.env` (gitignoré). Jamais dans le code, jamais dans un payload, jamais dans un log, jamais dans un message de commit.
+6. **`fetch` ne lève rien sur 4xx/5xx.** Toujours inspecter `response.status` explicitement. Un `429` ou un `503` n'est jamais un succès.
+7. **`media` est interdit en v1.** Refusé localement avant tout appel réseau — le Gateway répondrait 422. Ne pas le dégrader en omission silencieuse : un média écarté sans bruit laisse croire qu'il a été publié.
+8. **`scheduled_at` exige un offset explicite** (`+02:00` ou `Z`). Voir D.1.
+9. **Tests avant démo.** Les tests unitaires mockent `fetch` et ne touchent pas au réseau. Le vrai Gateway n'est exercé que par `npm run demo`.
+
+---
+
+## D. Pièges actifs
+
+### 1. Fuseaux — le piège n°1 de la plateforme
+
+`config/app.php` du Laravel est figé sur `Asia/Dhaka` (UTC+6). Conséquences directes pour nous :
+
+- Un `scheduled_at` **sans offset** serait interprété en `Asia/Dhaka` et stocké avec 6 h d'erreur. D'où l'offset obligatoire, verrouillé par un test.
+- `posted_on` est écrit en heure applicative (Dhaka), pas en UTC — c'est la convention `PostPublisher`, documentée au §9 du contrat. Observé en réel : `server_time_utc = 12:47:49` → `posted_on = 18:47:49`. **Ce n'est pas un bug de notre côté**, ne pas « corriger ».
+- Toute date renvoyée par l'API est en UTC suffixé `Z`.
+
+### 2. Le namespace UUID est figé
+
+`CONTENT_ENGINE_NAMESPACE` dans `src/idempotency.ts` ne doit **jamais** changer : les clés déjà déposées côté Gateway deviendraient irretrouvables, et un contenu déjà publié serait redéposé en doublon. Un test sentinelle le verrouille.
+
+### 3. Le plafond compte aussi les posts programmés
+
+`daily_cap` (défaut 5) porte sur la date de publication effective. Déposer 200 posts datés de demain ne contourne pas le plafond du jour. Chaque `npm run demo` en consomme 1.
+
+### 4. Le kill switch est un fail-safe, pas une panne
+
+`automation_enabled: false` → tout `POST` répond **503**. C'est le comportement voulu. `GET /health` reste servi (il rapporte l'état, il ne le subit pas) : l'interroger avant de générer évite de dépenser du temps de LLM pour rien.
+
+---
+
+## E. Commandes
+
+```bash
+npm install
+npm test            # vitest, aucun réseau
+npm run typecheck   # tsc --noEmit
+npm run demo        # démonstration réelle contre le Gateway
+```
+
+---
+
+## F. Variables d'environnement
+
+Voir `.env.example`. `.env` est gitignoré.
+
+| Variable | Rôle |
+|---|---|
+| `GATEWAY_URL` | Base du Gateway, préfixe de version inclus. Local : `http://127.0.0.1:8000/automation/v1` |
+| `AUTOMATION_SECRET` | **Strictement identique** à celui du `.env` Laravel, sinon 401 |
+| `AUTOMATION_AGENT_SLUG` | `lpdp-actu`, whitelisté dans `config/automation.php` du Laravel, sinon 403 |
+| `GATEWAY_TIMEOUT_MS` | Optionnel, défaut `10000` |
+
+---
+
+## G. Le contrat et sa copie
+
+`docs/CONTRACT.md` est une **copie byte-identique** de `docs/automation-api-contract.md` du projet
+Laravel, au commit `77ecf8fe` (blob `3e26c755`). Ce dépôt étant indépendant, il embarque sa source
+de vérité d'interface plutôt que de dépendre d'un chemin local.
+
+**Ne pas l'éditer ici.** Toute évolution part du projet Laravel, puis se re-copie. Vérifier une dérive :
+
+```bash
+diff docs/CONTRACT.md ../laplateforme-du-portable/docs/automation-api-contract.md
+```
+
+Une copie périmée est un piège actif : la version `fd759742` affirmait que `posted_on` était stocké
+en UTC, ce que la démo du 2026-08-18 a démenti (voir D.1). Re-copier après chaque évolution du
+contrat, ne pas se fier à une copie de mémoire.
+
+Le contrat est **figé en v1**. Toute rupture donnera un `/automation/v2` sans toucher à celui-ci.
+
+---
+
+## H. Prérequis côté Laravel pour la démo
+
+Le Content Engine ne peut rien prouver seul. Avant `npm run demo` :
+
+1. `php artisan serve` lancé (le Gateway répond sur `:8000`).
+2. `AUTOMATION_SECRET` identique des deux côtés.
+3. `lpdp-actu` whitelisté dans `config/automation.php` (pointe vers `user_id 56` en local).
+4. Kill switch ouvert : `UPDATE settings SET description = '1' WHERE type = 'automation_enabled';`
+   Aucun cache à vider — `automation_enabled()` lit la table à chaque appel.
+5. Après la démo : refermer le kill switch (`'0'`) pour rendre le local au défaut fail-safe.
+
+Les posts déposés arrivent en `pending_review`, invisibles du feed, et attendent une validation humaine sur `/admin/automation`.
