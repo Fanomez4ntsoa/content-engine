@@ -43,7 +43,7 @@ Client Gateway minimal, **prouvé bout-en-bout** contre le Gateway local :
 | `.env` du Content Engine | présent, gitignoré, `chmod 600` — contient une copie du secret Laravel |
 | Ollama | **installé DANS WSL** (pas celui de Windows), service actif sur `127.0.0.1:11434` |
 | Modèle LLM | `qwen2.5:7b-instruct-q5_K_M` **en place** (`ollama pull` fait, 5,07 Gio) — 5564 MiB de VRAM sur 11264 |
-| `storage/sources.db` | **71 SourceItem**, aucun `published_at` nul, collecte du 2026-08-18 |
+| `storage/sources.db` | **141 SourceItem**, aucun `published_at` nul — recollecté le 2026-08-19 |
 
 Repères locaux : `lpdp-actu` → `user_id 56`, `daily_cap = 5`, `contract_version = v1`.
 
@@ -181,9 +181,37 @@ Le lot est découpé en trois sous-étapes, chacune prouvée avant la suivante :
 
 | Sous-étape | Contenu | État |
 |---|---|---|
-| 4a | Personas + scoring de pertinence par persona | 🔄 en cours |
-| 4b | Assemblage : sélection → génération → attribution de source | ⬜ |
+| 4a | Personas + scoring de pertinence par persona | ✅ 4c2fef5 |
+| 4b | Assemblage : sélection → génération → attribution de source | ✅ (ce commit) |
 | 4c | Envoi réel bout-en-bout vers le Gateway | ⬜ |
+
+### CE-Lot 4b — assemblage (fait)
+
+Chaîne complète prouvée en dry-run sur la vraie base le 2026-08-19 : collecte →
+scoring → sélection → génération Ollama → corps publiable + clé d'idempotence.
+**Aucun envoi** : `src/pipeline/` n'importe ni `gateway-client.ts` ni
+`signature.ts`, et un test le vérifie sur le code, pas sur une promesse.
+
+```
+collecte : 70 lus · 0 nouveau · 70 doublons · 0 échec
+scoring  : 141 articles · 19 au-dessus du seuil
+5 générations · 5 drafts · 0 rejet · 50,7 s
+répartition : premium 2 · réparation 2 · futur 1
+```
+
+| Choix | Raison |
+|---|---|
+| Ordre d'essai en **tour de rôle**, pas par score global | Mesuré en réel : le score global nu donnait **4 publications sur 5 à la même persona** (premium 4 · futur 1 · réparation 0). Le tour de rôle sert le meilleur de chaque persona avant le 2e de n'importe laquelle — sans jamais publier un article devant un meilleur article de la MÊME persona. |
+| **L'équité passe avant le remplissage** | Une place qu'une persona ne peut pourvoir reste vide. Voir `CLAUDE.md` D.14 : quatre posts au lieu de cinq coûtent un post une fois ; un débordement à chaque trébuchement installe une dérive de voix cumulative. Le volume a un filet humain, la diversité n'en a aucun. |
+| Comblement d'un rejet **dans** la persona | C'est le tour de rôle qui ramène son candidat suivant, jamais un repêchage par une autre persona. |
+| `interests` **non transmis** au modèle | Ce sont des clés de mesure normalisées (`reparabilite`, `ecran casse`). Les servir comme « sujets de prédilection » fabriquerait du bourrage de mots-clés à partir d'un instrument de mesure. Le prompt reçoit `editorial_identity`. Piège D.13. |
+| `house_style_rules` en configuration | Les 4 lignes rouges communes (pas d'avis personnel, pas de conseil d'achat, rumeur annoncée comme telle) étaient codées en dur dans `LPDP_ACTU`. Elles finissent dans le prompt : c'est de la donnée (D.7), et le schéma les rend obligatoires. |
+| Attribution composée **ici**, dans le `body` | Contrat §8 : `source` et `meta` ne sont que journalisés côté serveur. La mention lisible est la dernière ligne du corps publié. Le schéma refuse un format qui perdrait le nom ou l'URL. |
+| `rawBody` conservé, sérialisé une fois | Un test vérifie que `buildPostPayload()` reproduira les mêmes octets au 4c — sinon le 4c signerait un corps différent de celui dont la clé dérive (401, ou doublon). |
+
+Vérifié sur les extraits sources : **aucune invention** dans les drafts produits
+(« tipster » → « informateur », « se serait dévoilé avant l'heure » repris tel
+quel, rumeur présentée comme rumeur).
 
 ### Décisions prises pour le 4a (avant écriture du code)
 

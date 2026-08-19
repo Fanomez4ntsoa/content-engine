@@ -1,6 +1,13 @@
 {
   "_comment": "Personas éditoriales du Content Engine (CE-Lot 4a). Personas VIRTUELLES et TRANSPARENTES : la mention « persona éditoriale animée par LPDP » est portée par le profil côté Laravel (docs/lpdp-personas-virtuelles-animation-communaute.md §5-6). Elles POSTENT seulement — aucune interaction entre elles (contrat §10). Ajouter une persona est une édition de ce fichier, aucun code à toucher. Les slugs doivent être whitelistés dans config/automation.php côté Laravel AVANT tout envoi (CE-Lot 4c) : sinon 403.",
 
+  "house_style_rules": [
+    "Phrases courtes. Un sigle technique est explicité à sa première apparition.",
+    "Aucun avis personnel, aucun conseil d'achat, aucune promesse de performance.",
+    "Pas de superlatif publicitaire (« révolutionnaire », « incontournable », « à ne pas manquer »).",
+    "Ce qui relève de l'annonce ou de la rumeur est présenté comme tel, jamais comme un fait acquis."
+  ],
+
   "personas": [
     {
       "slug": "lpdp-premium",

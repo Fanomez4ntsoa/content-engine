@@ -85,17 +85,45 @@ export const PersonaSchema = z
 
 export type Persona = z.infer<typeof PersonaSchema>;
 
+/**
+ * Les règles de style COMMUNES à toutes les personas.
+ *
+ * Elles ne décrivent pas un caractère mais des lignes rouges : pas d'avis
+ * personnel, pas de conseil d'achat, une rumeur présentée comme telle. Le doc
+ * personas (§16) en fait une condition de la confiance, la plateforme étant
+ * reliée à une marketplace — ce n'est donc pas à chaque persona de les
+ * redéclarer, ni de pouvoir les oublier.
+ *
+ * Elles vivent en configuration parce qu'elles finissent DANS LE PROMPT :
+ * même raisonnement que `prompts/draft-fr.md` (CLAUDE.md D.7), les itérer doit
+ * être un geste d'édition de texte.
+ */
 const PersonasFileSchema = z
   .object({
     _comment: z.string().optional(),
+    house_style_rules: z.array(z.string().min(1)).min(1),
     personas: z.array(PersonaSchema).min(1),
   })
   .strict();
 
 export const DEFAULT_PERSONAS_PATH = resolve(process.cwd(), 'config/personas.json');
 
+export interface PersonasFile {
+  personas: Persona[];
+  houseStyleRules: string[];
+}
+
 /** Charge et VALIDE les personas. Même idiome que `loadFeeds()`. */
 export function loadPersonas(path = DEFAULT_PERSONAS_PATH): Persona[] {
+  return loadPersonasFile(path).personas;
+}
+
+/** Les règles de style communes, telles qu'elles partiront dans le prompt (CE-Lot 4b). */
+export function loadHouseStyleRules(path = DEFAULT_PERSONAS_PATH): string[] {
+  return loadPersonasFile(path).houseStyleRules;
+}
+
+export function loadPersonasFile(path = DEFAULT_PERSONAS_PATH): PersonasFile {
   let raw: string;
   try {
     raw = readFileSync(path, 'utf8');
@@ -123,5 +151,5 @@ export function loadPersonas(path = DEFAULT_PERSONAS_PATH): Persona[] {
     throw new Error(`Configuration des personas invalide : deux personas partagent le même slug (${path}).`);
   }
 
-  return personas;
+  return { personas, houseStyleRules: result.data.house_style_rules };
 }

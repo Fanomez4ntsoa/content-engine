@@ -64,10 +64,17 @@ src/
     scoring.ts          normalisation du texte, match, fraîcheur, score
     assign.ts           option A : une persona gagne l'article, ou il est écarté
   score.ts              CE-Lot 4a — tri réel des articles collectés
+  pipeline/             CE-Lot 4b — assemblage
+    settings.ts         plafond, budget de tentatives, format d'attribution
+    profile.ts          Persona (4a) → PersonaProfile (Lot 3) — le point de jointure
+    publication.ts      draft → corps publié + payload + clé d'idempotence
+    run.ts              collecte → scoring → sélection → génération → assemblage
+  pipeline.ts           CE-Lot 4b — chaîne complète en dry-run
 prompts/draft-fr.md     le template de génération (voir D.7)
 config/feeds.json       la liste des flux
 config/personas.json    les personas éditoriales
 config/scoring.json     poids, fenêtre de fraîcheur, seuil, vocabulaire du domaine
+config/pipeline.json    plafond de génération, budget de tentatives, attribution
 tests/                  vitest, aucun réseau ni LLM requis
 docs/CONTRACT.md        copie du contrat v1 (voir G)
 SESSION.md              état vivant du projet
@@ -121,6 +128,11 @@ L'envoi appartient au CE-Lot 4c.
 Et pour le tri : `npm run score` ne contacte **rien du tout**, ni Ollama ni le Gateway, et n'écrit
 pas une ligne en base. Un article attribué à une persona n'est qu'un candidat — la génération
 appartient au CE-Lot 4b.
+
+`npm run pipeline` (CE-Lot 4b) va jusqu'au bout de la chaîne — collecte, tri, génération,
+assemblage du corps publiable et de la clé d'idempotence — et **s'arrête là**. Le module
+`src/pipeline/` n'importe pas `gateway-client.ts`, et un draft assemblé n'est pas un post :
+c'est un payload prêt, non signé, non envoyé. L'envoi est le CE-Lot 4c.
 
 ### 5. `excerpt` n'est pas l'article
 
@@ -197,6 +209,32 @@ persona**. Ne pas réintroduire un score unique par article — il ne saurait pa
 « Fairphone » est excellent pour la persona réparation et sans intérêt pour la persona haut
 de gamme.
 
+### 13. Les mots-clés de scoring ne sont pas des sujets de rédaction
+
+`Persona.interests` sert à MESURER : termes normalisés, sans accents, parfois tronqués
+(« reparabilite », « ecran casse », « seconde vie »). Les passer au prompt comme « sujets de
+prédilection » reviendrait à demander au modèle de les recaser dans son texte — on fabriquerait
+du bourrage de mots-clés à partir d'un instrument de mesure.
+
+Ce que le modèle reçoit, c'est `editorial_identity`, écrite pour être lue par un humain.
+`toPersonaProfile()` ne transmet aucun `interests`, et un test le verrouille.
+
+### 14. Le plafond de génération est un maximum, jamais un objectif
+
+Face à un rejet du garde-fou anti-copie, deux règles s'opposent : remplir les cinq places, ou
+tenir la répartition entre personas. **L'équité passe avant le remplissage.** Une persona qui
+n'a plus de candidat perd sa place — la journée compte un post de moins, et aucune autre
+persona ne déborde son `max_per_persona`.
+
+Publier quatre posts au lieu de cinq ne coûte qu'un post, une fois. Laisser une persona
+déborder chaque fois qu'une autre trébuche installe une dérive **cumulative** : au bout d'une
+semaine, un seul compte a écrit le feed, et c'est précisément ce que les personas éditoriales
+existent pour éviter. Le volume a un filet — la validation humaine sur `/admin/automation`.
+La diversité éditoriale n'en a aucun.
+
+Corollaire : ne pas « optimiser » le taux de remplissage du pipeline. Une place non pourvue
+n'est pas une perte à corriger, c'est le résultat attendu.
+
 ---
 
 ## E. Commandes
@@ -209,6 +247,7 @@ npm run demo        # CE-Lot 1 : démonstration réelle contre le Gateway
 npm run collect     # CE-Lot 2 : collecte réelle des flux vers storage/sources.db
 npm run generate    # CE-Lot 3 : génération réelle d'un draft (exige Ollama, PAS le Gateway)
 npm run score       # CE-Lot 4a : tri des articles par persona (ni Ollama, ni Gateway)
+npm run pipeline    # CE-Lot 4b : chaîne complète en DRY-RUN (exige Ollama, PAS le Gateway)
 ```
 
 `npm run generate` accepte un sélecteur : `-- <uuid>` pour un SourceItem précis, `-- 3` pour le
@@ -216,6 +255,10 @@ npm run score       # CE-Lot 4a : tri des articles par persona (ni Ollama, ni Ga
 
 `npm run score` accepte `-- 20` (les 20 plus récents) et `-- --details` (le détail des termes
 trouvés). Il ne lit que la base et les deux fichiers de configuration, n'écrit rien.
+
+`npm run pipeline` accepte `-- --no-collect` (partir du stock en base, aucun réseau) et
+`-- --json` (afficher le payload assemblé). Il collecte par défaut : sans cela, il trierait un
+stock que la fraîcheur a déjà condamné.
 
 ---
 

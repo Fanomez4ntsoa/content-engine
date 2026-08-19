@@ -15,7 +15,8 @@
     "build": "tsc -p tsconfig.json",
     "collect": "tsx src/collect.ts",
     "generate": "tsx src/generate.ts",
-    "score": "tsx src/score.ts"
+    "score": "tsx src/score.ts",
+    "pipeline": "tsx src/pipeline.ts"
   },
   "dependencies": {
     "better-sqlite3": "^13.0.3",

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loadPersonas, PersonaSchema, type Persona } from '../src/editorial/persona.js';
+import { loadHouseStyleRules, loadPersonas, PersonaSchema, type Persona } from '../src/editorial/persona.js';
 
 const VALID: Persona = {
   slug: 'lpdp-test',
@@ -15,6 +15,8 @@ const VALID: Persona = {
   allowed_groups: [],
   behavior: null,
 };
+
+const HOUSE_RULES = ['Phrases courtes.'];
 
 function writeConfig(payload: unknown): string {
   const dir = mkdtempSync(join(tmpdir(), 'personas-'));
@@ -61,13 +63,18 @@ describe('PersonaSchema', () => {
 
 describe('loadPersonas', () => {
   it('charge une configuration valide', () => {
-    const path = writeConfig({ personas: [VALID] });
+    const path = writeConfig({ house_style_rules: HOUSE_RULES, personas: [VALID] });
     expect(loadPersonas(path)).toEqual([VALID]);
   });
 
   it('refuse deux personas de même slug', () => {
-    const path = writeConfig({ personas: [VALID, { ...VALID, display_name: 'Autre' }] });
+    const path = writeConfig({ house_style_rules: HOUSE_RULES, personas: [VALID, { ...VALID, display_name: 'Autre' }] });
     expect(() => loadPersonas(path)).toThrow(/même slug/);
+  });
+
+  it('refuse un fichier sans règles de style communes : elles finissent dans le prompt', () => {
+    const path = writeConfig({ personas: [VALID] });
+    expect(() => loadPersonas(path)).toThrow(/invalide/);
   });
 
   it('lève un message clair sur un fichier absent', () => {
@@ -95,6 +102,10 @@ describe('config/personas.json — la vraie configuration', () => {
       expect(persona.behavior).toBeNull();
       expect(persona.allowed_groups).toEqual([]);
     }
+  });
+
+  it('porte des règles de style communes, non vides', () => {
+    expect(loadHouseStyleRules().length).toBeGreaterThan(0);
   });
 
   it('ne porte aucune longueur chiffrée dans `preferred_format` (CLAUDE.md D.7)', () => {
