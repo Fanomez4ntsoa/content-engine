@@ -59,8 +59,15 @@ src/
     verbatim.ts         garde-fou anti-reprise littérale
     generator.ts        SourceItem + Persona → draft, ou rejet
   generate.ts           CE-Lot 3 — génération réelle
+  editorial/            CE-Lot 4a — tri éditorial
+    persona.ts          Persona + schéma zod, chargé de config/personas.json
+    scoring.ts          normalisation du texte, match, fraîcheur, score
+    assign.ts           option A : une persona gagne l'article, ou il est écarté
+  score.ts              CE-Lot 4a — tri réel des articles collectés
 prompts/draft-fr.md     le template de génération (voir D.7)
 config/feeds.json       la liste des flux
+config/personas.json    les personas éditoriales
+config/scoring.json     poids, fenêtre de fraîcheur, seuil, vocabulaire du domaine
 tests/                  vitest, aucun réseau ni LLM requis
 docs/CONTRACT.md        copie du contrat v1 (voir G)
 SESSION.md              état vivant du projet
@@ -109,7 +116,11 @@ rédigé. Le passage de l'un à l'autre appartient au CE-Lot 3 (génération) pu
 
 Même frontière pour la génération : `npm run generate` ne contacte **que** le LLM local. Un draft
 validé n'est pas une publication — il reste sur la sortie standard, rien n'est ni stocké ni envoyé.
-L'envoi appartient au CE-Lot 4.
+L'envoi appartient au CE-Lot 4c.
+
+Et pour le tri : `npm run score` ne contacte **rien du tout**, ni Ollama ni le Gateway, et n'écrit
+pas une ligne en base. Un article attribué à une persona n'est qu'un candidat — la génération
+appartient au CE-Lot 4b.
 
 ### 5. `excerpt` n'est pas l'article
 
@@ -159,6 +170,33 @@ l'attribution du contrat §8 étant composée mécaniquement depuis `source_name
 
 `automation_enabled: false` → tout `POST` répond **503**. C'est le comportement voulu. `GET /health` reste servi (il rapporte l'état, il ne le subit pas) : l'interroger avant de générer évite de dépenser du temps de LLM pour rien.
 
+### 11. Le hors-sujet se règle par le domaine, pas persona par persona
+
+Écarter le bruit persona par persona, avec une liste d'exclusions chacune, ne passe pas à
+l'échelle : « réparation » et « batterie » appartiennent aussi à l'automobile, « haut de gamme »
+à Volvo, « IA » aux data centers. Chaque flux généraliste apporte une nouvelle famille de bruit,
+et la liste grossit sans fin.
+
+Ce qui marche tient en une ligne de configuration commune : **la plateforme parle de téléphones.**
+`domain_terms` dans `config/scoring.json` — un article qui ne nomme aucun téléphone n'est le sujet
+de personne, et son score est nul pour TOUTES les personas. Mesuré sur les 71 vrais articles :
+58 écartés par cette seule règle, sans un seul faux négatif à la relecture.
+
+Corollaire : ne pas y mettre de marque généraliste. `samsung` ferait entrer les téléviseurs,
+`google` les enceintes et les rachats d'entreprises, `apple` les Mac mini. Les marques
+autorisées sont celles qui ne vendent que des téléphones.
+
+### 12. Le score du modèle ne remplace pas le score en code
+
+Rappel de D.8 appliqué au CE-Lot 4a : la pertinence d'un article est calculée **avant** toute
+génération, en code déterministe, à partir des centres d'intérêt de la persona et de
+`published_at`. Le `confidence` rendu par le LLM ne participe à aucune décision.
+
+Corollaire de conception : un article n'est pas pertinent dans l'absolu, il l'est **pour une
+persona**. Ne pas réintroduire un score unique par article — il ne saurait pas dire que
+« Fairphone » est excellent pour la persona réparation et sans intérêt pour la persona haut
+de gamme.
+
 ---
 
 ## E. Commandes
@@ -170,10 +208,14 @@ npm run typecheck   # tsc --noEmit
 npm run demo        # CE-Lot 1 : démonstration réelle contre le Gateway
 npm run collect     # CE-Lot 2 : collecte réelle des flux vers storage/sources.db
 npm run generate    # CE-Lot 3 : génération réelle d'un draft (exige Ollama, PAS le Gateway)
+npm run score       # CE-Lot 4a : tri des articles par persona (ni Ollama, ni Gateway)
 ```
 
 `npm run generate` accepte un sélecteur : `-- <uuid>` pour un SourceItem précis, `-- 3` pour le
 3e plus récent. Sans argument, le plus récent.
+
+`npm run score` accepte `-- 20` (les 20 plus récents) et `-- --details` (le détail des termes
+trouvés). Il ne lit que la base et les deux fichiers de configuration, n'écrit rien.
 
 ---
 

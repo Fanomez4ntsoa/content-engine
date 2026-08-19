@@ -1,0 +1,21 @@
+{
+  "_comment": "Réglages du scoring éditorial (CE-Lot 4a). Calés sur les 71 SourceItem réellement collectés le 2026-08-18 — voir SESSION.md pour la distribution observée. Modifier ces valeurs ne demande aucune modification de code.",
+
+  "title_weight": 3,
+  "excerpt_weight": 1,
+  "half_point": 4,
+
+  "fresh_hours": 24,
+  "max_age_hours": 96,
+  "undated_freshness": 0.5,
+
+  "threshold": 0.4,
+
+  "domain_terms": [
+    "smartphone", "telephone", "mobile", "portable", "android", "ios",
+    "iphone", "galaxy", "pixel", "xiaomi", "poco", "redmi",
+    "oneplus", "oppo", "honor", "huawei", "fairphone", "motorola", "nokia",
+    "realme", "sim", "esim", "forfait", "5g", "4g", "airpods", "airtag",
+    "play store", "app store", "one ui"
+  ]
+}
