@@ -10,7 +10,7 @@ Le Content Engine est la partie « moteur IA » du projet. La partie « platefor
 encore déployée en prod** (choix assumé : on déploie tout ensemble quand le
 moteur est prêt). Les deux communiquent via le contrat `docs/CONTRACT.md`.
 
-Branche de travail actuelle : `feat/llm-generation` (partie de `feat/source-collection`).
+Branche de travail actuelle : `feat/editorial-pipeline` (partie de `feat/llm-generation`).
 
 ## Lots du Content Engine
 
@@ -18,8 +18,8 @@ Branche de travail actuelle : `feat/llm-generation` (partie de `feat/source-coll
 |---|---|---|
 | CE-Lot 1 | Client Gateway minimal (signer + envoyer, sans IA) | ✅ d9bb731 |
 | CE-Lot 2 | Collecte des sources (RSS → normalisation → dédup) | ✅ 95e2a26 |
-| CE-Lot 3 | LLM local Ollama (génération de drafts, JSON validé) | ✅ prouvé, non commité |
-| CE-Lot 4 | Pipeline éditorial (collecte → filtre → génère → envoie) | ⬜ |
+| CE-Lot 3 | LLM local Ollama (génération de drafts, JSON validé) | ✅ 07f781a |
+| CE-Lot 4 | Pipeline éditorial (collecte → filtre → génère → envoie) | 🔄 en cours (4a) |
 | CE-Lot 5 | Scheduling (collecte nocturne 02:00 + veille) | ⬜ |
 
 ## CE-Lot 1 — client Gateway (fait)
@@ -32,7 +32,7 @@ Client Gateway minimal, **prouvé bout-en-bout** contre le Gateway local :
 - 50 tests verts, `tsc --noEmit` propre, `npm audit` 0 vulnérabilité.
 - Outils : tsx (dev), vitest 4, zod (seule dépendance de prod).
 
-## État du local laissé (fin de session 2026-08-18)
+## État du local laissé (mis à jour 2026-08-19)
 
 | Élément | État |
 |---|---|
@@ -41,6 +41,9 @@ Client Gateway minimal, **prouvé bout-en-bout** contre le Gateway local :
 | Post de démo | **post_id 30 conservé**, `pending_review`, user 56 — à traiter sur `/admin/automation` |
 | Plafond du jour | 1/5 consommé le 2026-08-18 (les tentatives sur kill switch fermé n'ont rien écrit) |
 | `.env` du Content Engine | présent, gitignoré, `chmod 600` — contient une copie du secret Laravel |
+| Ollama | **installé DANS WSL** (pas celui de Windows), service actif sur `127.0.0.1:11434` |
+| Modèle LLM | `qwen2.5:7b-instruct-q5_K_M` **en place** (`ollama pull` fait, 5,07 Gio) — 5564 MiB de VRAM sur 11264 |
+| `storage/sources.db` | **71 SourceItem**, aucun `published_at` nul, collecte du 2026-08-18 |
 
 Repères locaux : `lpdp-actu` → `user_id 56`, `daily_cap = 5`, `contract_version = v1`.
 
@@ -168,11 +171,39 @@ existante rattrape.
   (reprises de 8 à 11 mots ordinaires).
 - 189 tests verts, `tsc --noEmit` propre. Aucun test n'appelle Ollama.
 
-## Prochain lot — CE-Lot 4 (pipeline éditorial)
+## Lot en cours — CE-Lot 4 (pipeline éditorial)
 
 Collecte → filtre → génère → envoie. Trois dettes du CE-Lot 3 l'attendent (voir
-ci-dessous). Relire la section « Personas éditoriales » plus bas : c'est au CE-Lot 4
-que plusieurs profils seront réellement passés à `generateDraft()`.
+plus bas). Relire la section « Personas éditoriales » : c'est ici que plusieurs
+profils sont réellement passés à `generateDraft()`.
+
+Le lot est découpé en trois sous-étapes, chacune prouvée avant la suivante :
+
+| Sous-étape | Contenu | État |
+|---|---|---|
+| 4a | Personas + scoring de pertinence par persona | 🔄 en cours |
+| 4b | Assemblage : sélection → génération → attribution de source | ⬜ |
+| 4c | Envoi réel bout-en-bout vers le Gateway | ⬜ |
+
+### Décisions prises pour le 4a (avant écriture du code)
+
+- **Trois personas** de départ, transparentes, qui POSTENT seulement (aucune
+  interaction entre elles — contrat §10) : haut de gamme / réparation-reconditionné /
+  futur tech & IA. Trois jeunes Français, deux prénoms féminins et un masculin.
+- **Le scoring se fait par persona, pas dans l'absolu.** Un article n'est pas
+  « pertinent » en soi : il l'est *pour quelqu'un*. C'est ce qui remplace le
+  `confidence` du modèle, jugé inexploitable (voir les dettes).
+- **Option A — une persona gagne l'article.** Le meilleur score l'emporte :
+  un article = une persona = un post au maximum. Sous un seuil minimal, l'article
+  est écarté ; c'est ce qui filtre le bruit non-tech des flux généralistes
+  (cinéma, sport, espace, automobile).
+- **Scoring déterministe, en code, aucun LLM.** Ollama n'est pas appelé de ce
+  sous-lot, et le Gateway n'est pas contacté : le 4a trie, il ne produit ni
+  n'envoie rien.
+- **Personas et seuils en configuration**, pas en dur dans la logique.
+- Les champs `frequency`, `allowed_groups` et `behavior` de la structure Persona
+  existent (la forme cible du doc personas §7) mais restent **inutilisés** ici :
+  ils appartiennent au scheduling (CE-Lot 5) et aux interactions (hors périmètre).
 
 ## Décision d'architecture à respecter — Personas éditoriales (NE PAS implémenter maintenant)
 
