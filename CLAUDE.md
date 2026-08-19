@@ -38,15 +38,32 @@ sans IA ni collecte ; n'y ajouter ni RSS ni LLM parce que « ça servira au Lot 
 
 ```
 src/
-  signature.ts       HMAC-SHA256 — crypto natif, zéro dépendance
-  idempotency.ts     UUID v5 dérivé du contenu
-  contract.ts        types + schémas zod du contrat v1
-  config.ts          lecture de .env (API native Node, pas de dotenv)
-  gateway-client.ts  depositPost() / health()
-  demo.ts            démonstration bout en bout
-tests/               vitest, aucun réseau requis
-docs/CONTRACT.md     copie du contrat v1 (voir G)
-SESSION.md           état vivant du projet
+  signature.ts          HMAC-SHA256 — crypto natif, zéro dépendance
+  idempotency.ts        UUID v5 dérivé du contenu
+  contract.ts           types + schémas zod du contrat v1
+  config.ts             lecture de .env (API native Node, pas de dotenv)
+  gateway-client.ts     depositPost() / health()
+  demo.ts               CE-Lot 1 — démonstration bout en bout
+  sources/              CE-Lot 2 — collecte
+    feeds.ts            config/feeds.json, validée
+    rss-collector.ts    RSS 2.0 et Atom derrière une même forme
+    source-item.ts      normalisation, hash de déduplication
+    store.ts            SQLite (better-sqlite3), UNIQUE sur hash
+    collect.ts          orchestration d'un tour
+  collect.ts            CE-Lot 2 — collecte réelle
+  generation/           CE-Lot 3 — génération
+    draft.ts            LlmDraftSchema / DraftSchema / parsing strict
+    persona.ts          PersonaProfile + le profil lpdp-actu
+    prompt.ts           chargement et rendu du template
+    ollama-client.ts    fetch natif → POST /api/generate
+    verbatim.ts         garde-fou anti-reprise littérale
+    generator.ts        SourceItem + Persona → draft, ou rejet
+  generate.ts           CE-Lot 3 — génération réelle
+prompts/draft-fr.md     le template de génération (voir D.7)
+config/feeds.json       la liste des flux
+tests/                  vitest, aucun réseau ni LLM requis
+docs/CONTRACT.md        copie du contrat v1 (voir G)
+SESSION.md              état vivant du projet
 
 ```
 
@@ -90,6 +107,10 @@ SESSION.md           état vivant du projet
 Aucun `SourceItem` n'est un contenu publiable : c'est une métadonnée de flux, pas un texte
 rédigé. Le passage de l'un à l'autre appartient au CE-Lot 3 (génération) puis 4 (pipeline).
 
+Même frontière pour la génération : `npm run generate` ne contacte **que** le LLM local. Un draft
+validé n'est pas une publication — il reste sur la sortie standard, rien n'est ni stocké ni envoyé.
+L'envoi appartient au CE-Lot 4.
+
 ### 5. `excerpt` n'est pas l'article
 
 Les flux FR servent l'article ENTIER dans `content:encoded`. On ne conserve que la
@@ -104,7 +125,37 @@ republie le MÊME article : hasher le texte en referait un item neuf à chaque r
 Corollaire : deux URL distinctes vers un article syndiqué ne sont pas détectées — limite
 assumée, à traiter au CE-Lot 4 si elle se révèle gênante.
 
-### 7. Le kill switch est un fail-safe, pas une panne
+### 7. Le prompt est de la donnée, pas du code
+
+`prompts/draft-fr.md` est un fichier, pas une chaîne dans un `.ts`. C'est là que se joue la
+qualité de la génération : l'itérer doit être un geste d'édition de texte, relisible dans un
+`git diff`. Même raisonnement que `config/feeds.json`.
+
+Corollaire mesuré : **une cible de longueur dans le prompt fabrique de l'invention.** Demander
+~900 caractères sur un extrait de 128 force le modèle à broder pour remplir. `BODY_MAX_LENGTH`
+est présenté comme un PLAFOND, sans longueur à atteindre — ne pas réintroduire d'objectif chiffré.
+
+### 8. Ce que le modèle ne sait pas faire sur lui-même se fait en code
+
+Deux fois le même diagnostic, deux fois la même conclusion :
+
+- **`confidence` est une constante.** Le modèle rend `0.8` quel que soit l'article — y compris
+  sur un extrait de 90 caractères hors sujet, où le prompt lui demande explicitement moins de 0,3.
+  Inexploitable comme signal de filtrage. Un LLM est structurellement mauvais à s'auto-évaluer.
+- **La consigne « pas plus de cinq mots consécutifs » n'est pas respectée** — jusqu'à 14 mots
+  recopiés d'affilée en réel. Un 7B ne compte pas les mots. D'où `verbatim.ts`, déterministe.
+
+Ne pas « améliorer le prompt » pour régler ces deux points : c'est la mauvaise couche.
+
+### 9. Interdire un mot en le nommant le rend disponible
+
+Le prompt a porté « ni *selon {source_name}*, ni *d'après {source_name}* ». Résultat : le modèle
+a écrit « L'article de Frandroid examine… ». Le nom du média a donc été **retiré du prompt** — il
+n'y figure plus du tout, et un test le verrouille. Ce qu'un modèle n'a jamais lu, il ne peut pas
+l'écrire. Ne pas le réintroduire « pour donner du contexte » : il n'en a aucun usage légitime,
+l'attribution du contrat §8 étant composée mécaniquement depuis `source_name` et `source_url`.
+
+### 10. Le kill switch est un fail-safe, pas une panne
 
 `automation_enabled: false` → tout `POST` répond **503**. C'est le comportement voulu. `GET /health` reste servi (il rapporte l'état, il ne le subit pas) : l'interroger avant de générer évite de dépenser du temps de LLM pour rien.
 
@@ -118,7 +169,11 @@ npm test            # vitest, aucun réseau
 npm run typecheck   # tsc --noEmit
 npm run demo        # CE-Lot 1 : démonstration réelle contre le Gateway
 npm run collect     # CE-Lot 2 : collecte réelle des flux vers storage/sources.db
+npm run generate    # CE-Lot 3 : génération réelle d'un draft (exige Ollama, PAS le Gateway)
 ```
+
+`npm run generate` accepte un sélecteur : `-- <uuid>` pour un SourceItem précis, `-- 3` pour le
+3e plus récent. Sans argument, le plus récent.
 
 ---
 
@@ -132,6 +187,14 @@ Voir `.env.example`. `.env` est gitignoré.
 | `AUTOMATION_SECRET` | **Strictement identique** à celui du `.env` Laravel, sinon 401 |
 | `AUTOMATION_AGENT_SLUG` | `lpdp-actu`, whitelisté dans `config/automation.php` du Laravel, sinon 403 |
 | `GATEWAY_TIMEOUT_MS` | Optionnel, défaut `10000` |
+| `OLLAMA_MODEL` | **Requis** pour `npm run generate`. Tag inclus. Sans défaut : un nom de modèle par défaut serait un nom codé en dur qui ne dit pas son nom |
+| `OLLAMA_URL` | Optionnel, défaut `http://127.0.0.1:11434` |
+| `OLLAMA_TIMEOUT_MS` | Optionnel, défaut `120000`. Large et assumé : ~10-25 s par draft sur GTX 1080 Ti, plus le chargement du modèle en VRAM au tout premier appel |
+| `OLLAMA_NUM_CTX` | Optionnel, défaut `4096`. Pèse directement sur la VRAM |
+| `OLLAMA_TEMPERATURE` | Optionnel, défaut `0.4`. **Pas 0** : à 0 le modèle est déterministe, et la retentative unique du générateur rendrait mot pour mot la même sortie invalide |
+
+Les variables `OLLAMA_*` et les variables du Gateway sont **indépendantes** : `loadOllamaConfig()`
+n'exige aucun secret HMAC, parce que la génération ne contacte pas le Gateway.
 
 ---
 

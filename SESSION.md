@@ -10,15 +10,15 @@ Le Content Engine est la partie « moteur IA » du projet. La partie « platefor
 encore déployée en prod** (choix assumé : on déploie tout ensemble quand le
 moteur est prêt). Les deux communiquent via le contrat `docs/CONTRACT.md`.
 
-Branche de travail actuelle : `feat/source-collection` (partie de `feat/gateway-client`).
+Branche de travail actuelle : `feat/llm-generation` (partie de `feat/source-collection`).
 
 ## Lots du Content Engine
 
 | Lot | Description | État |
 |---|---|---|
 | CE-Lot 1 | Client Gateway minimal (signer + envoyer, sans IA) | ✅ d9bb731 |
-| CE-Lot 2 | Collecte des sources (RSS → normalisation → dédup) | ✅ prouvé, non commité |
-| CE-Lot 3 | LLM local Ollama (génération de drafts, JSON validé) | ⬜ |
+| CE-Lot 2 | Collecte des sources (RSS → normalisation → dédup) | ✅ 95e2a26 |
+| CE-Lot 3 | LLM local Ollama (génération de drafts, JSON validé) | ✅ prouvé, non commité |
 | CE-Lot 4 | Pipeline éditorial (collecte → filtre → génère → envoie) | ⬜ |
 | CE-Lot 5 | Scheduling (collecte nocturne 02:00 + veille) | ⬜ |
 
@@ -55,7 +55,7 @@ Repères locaux : `lpdp-actu` → `user_id 56`, `daily_cap = 5`, `contract_versi
   `linked_item: null`. La validité est à notre charge.
 - `/health` n'est soumis ni au kill switch ni au plafond — il rapporte l'état, il ne le subit pas.
 
-## Dernier lot fait — CE-Lot 2 (collecte)
+## CE-Lot 2 — collecte (fait)
 
 Collecte RSS/Atom → `SourceItem` → SQLite, **prouvée sur les vrais flux** le 2026-08-18.
 
@@ -93,12 +93,86 @@ Méthode de hash : `SHA-256(url normalisée)` — voir `CLAUDE.md` D.6 pour le
 raisonnement et la limite assumée (articles syndiqués sous deux URL).
 
 
-## Prochain lot — CE-Lot 3 (LLM local Ollama)
+## Dernier lot fait — CE-Lot 3 (génération LLM)
 
-Génération de brouillons à partir des `SourceItem` collectés, en JSON validé.
-Lire la section « Personas éditoriales » ci-dessous AVANT de concevoir ce lot :
-elle contraint la forme de l'abstraction (`PersonaProfile → génération`, pas un
-agent unique en dur).
+`SourceItem + PersonaProfile → draft JSON validé`, **prouvé sur le vrai Ollama** le
+2026-08-19. Aucun contact avec le Gateway : la génération est autonome.
+
+### L'environnement, tel qu'il a fallu le monter
+
+Ollama était installé côté **Windows** et écoutait sur son propre `127.0.0.1` :
+injoignable depuis WSL2 en mode NAT. Résolu en installant Ollama **dans WSL**
+(`curl -fsSL https://ollama.com/install.sh | sh`), et non en exposant celui de
+Windows : un worker qui tournera en cron (CE-Lot 5) ne doit dépendre ni d'une
+variable d'environnement Windows, ni d'une règle de pare-feu, ni de l'IP de
+passerelle NAT — qui change à chaque redémarrage de WSL.
+
+| | |
+|---|---|
+| Modèle | `qwen2.5:7b-instruct-q5_K_M` — 5,07 Gio de téléchargement |
+| VRAM mesurée | **5564 MiB / 11264** (`ollama ps` : 100 % GPU, contexte 4096) |
+| Première génération | 16,6 s (chargement du modèle en VRAM inclus) |
+| Générations suivantes | **3,2 à 5,6 s** |
+
+Qwen 2.5 plutôt que Mistral 7B ou Llama 3.1 8B : le plus discipliné des trois en
+sortie structurée, et son GQA agressif (4 têtes KV) donne un cache de ~56 Kio par
+token de contexte, deux fois moins que Llama 3.1 8B.
+
+### Les choix qui ont tenu
+
+| Choix | Raison |
+|---|---|
+| `fetch` natif, pas la lib `ollama` | La surface utile tient en un `POST /api/generate`. Même idiome que le CE-Lot 1, zéro dépendance de production ajoutée. |
+| `format` = le **JSON Schema**, pas `format: "json"` | Ollama en fait une grammaire : le modèle devient incapable d'omettre un champ ou d'entourer sa réponse de prose. Sur ~25 générations réelles, **aucun JSON malformé**. |
+| Le schéma en deux écritures (zod + littéral) | La grammaire ne sait contraindre ni « body non vide » ni « confidence dans [0,1] ». Un test verrouille l'accord des deux — sans lui, elles dériveraient. |
+| Parsing strict, aucun sauvetage | `Voici la publication : {…}` est rejeté, pas rattrapé à la regex. |
+| Une seule retentative, plafond dur | Au-delà, ce n'est plus du bruit mais un problème systématique. |
+| `source_url` estampillé, jamais produit par le modèle | Une URL hallucinée serait une attribution de source fausse — ce que le contrat §8 fait porter sur nous. |
+| Rejet éditorial ≠ panne d'Ollama | Le premier rend un `outcome`, le second **lève**. Les confondre ferait passer une centaine d'items pour « filtrés » sans qu'aucun n'ait été tenté. |
+
+### L'itération du prompt, et ce qu'elle a appris
+
+Le premier jet produisait des drafts valides mais mauvais. Trois enseignements,
+tous consignés en pièges dans `CLAUDE.md` (D.7 à D.9) :
+
+1. **La cible de longueur fabriquait l'invention.** Demander ~900 caractères sur
+   un extrait de 128 force le modèle à broder. Cible supprimée, `BODY_MAX_LENGTH`
+   devenu un plafond : corps moyen **466 → 180 caractères**, et disparition de
+   « une enquête récente a évalué », « les résultats seront révélés prochainement ».
+2. **Interdire un mot en le nommant le rend disponible.** « ni *selon {source_name}* »
+   a produit « L'article de Frandroid examine… ». Le nom du média a été retiré du
+   prompt : il n'y figure plus du tout.
+3. **Raccourcir rend extractif.** Correction n°1 a fait bondir la reprise littérale
+   (jusqu'à 14 mots consécutifs recopiés). La consigne chiffrée « pas plus de cinq
+   mots consécutifs » n'a **pas** été respectée — un 7B ne compte pas les mots.
+
+### `verbatim.ts` — le garde-fou anti-reprise littérale
+
+Plus longue suite de mots consécutifs commune à `title + excerpt` et au `body`,
+évaluée à son nombre de **mots ordinaires** : noms propres et porteurs de chiffres
+sont exclus du score, parce qu'il n'existe aucune façon de parler du « Xiaomi Smart
+Air Purifier 4 Compact » sans l'écrire — 10 mots bruts, mais **2 mots ordinaires**.
+
+Seuil `MAX_VERBATIM_RUN = 7`, calé sur six mesures réelles : reformulations
+honnêtes à 2, 2, 5 ; recopies à 8, 9, 11. Le seuil se pose dans le creux, au plus
+près des recopies. Échantillon petit — à recaler sur un corpus plus large.
+
+Un dépassement lève un `DraftRejected('verbatim_copy')`, que la retentative
+existante rattrape.
+
+### Preuve réelle
+
+- **6 articles** régénérés après itération : 6 drafts valides du premier coup,
+  scores de reprise 6, 5, 3, 5, 2, 2 — tous sous le seuil.
+- **10 articles** jamais générés, garde-fou actif : **5 drafts, 5 rejets**
+  (reprises de 8 à 11 mots ordinaires).
+- 189 tests verts, `tsc --noEmit` propre. Aucun test n'appelle Ollama.
+
+## Prochain lot — CE-Lot 4 (pipeline éditorial)
+
+Collecte → filtre → génère → envoie. Trois dettes du CE-Lot 3 l'attendent (voir
+ci-dessous). Relire la section « Personas éditoriales » plus bas : c'est au CE-Lot 4
+que plusieurs profils seront réellement passés à `generateDraft()`.
 
 ## Décision d'architecture à respecter — Personas éditoriales (NE PAS implémenter maintenant)
 
@@ -138,6 +212,28 @@ Valider que la transparence tient et que ça n'a pas l'air artificiel avant
 d'ajouter la complexité des interactions.
 
 ## Dettes / points à ne pas perdre
+
+- **`confidence` est inexploitable — à retraiter en CODE au CE-Lot 4.** Le modèle
+  rend `0.8` sur absolument tous les articles, y compris un extrait de 90 caractères
+  hors sujet où le prompt lui demande explicitement moins de 0,3. Mesuré sur 6
+  générations, sans une seule exception. **Décision prise : on ne cherche pas à le
+  corriger par le prompt** — un LLM est structurellement mauvais à s'auto-évaluer.
+  Le filtrage de pertinence du CE-Lot 4 devra calculer son propre score
+  (fraîcheur, recoupement avec les `topics` de la persona, source, longueur de
+  l'extrait) et traiter `confidence` comme du bruit, voire le retirer du schéma.
+- **Taux de rejet de ~50 % sur la reprise littérale, et la retentative ne sauve rien.**
+  Sur 10 articles jamais générés : 5 drafts, 5 rejets, **0 rattrapé par la seconde
+  tentative**. C'est cohérent avec la nature du défaut — recopier n'est pas une
+  erreur stochastique mais une tendance systématique du modèle sur un extrait donné,
+  et un second tirage à température 0,4 rouvre sur la même phrase. Acceptable en
+  l'état : `daily_cap = 5` et la base porte 71 items, donc ~35 candidats pour 5
+  places. À revoir si le CE-Lot 4 manque de matière — piste : varier la température
+  à la retentative, ou faire porter la retentative sur une consigne d'angle différente.
+- **Résidus de qualité éditoriale**, non bloquants, à surveiller : méta-référence
+  « L'article examine… » (1 cas sur 6), filler évaluatif (« un bon plan pour »,
+  « innovation prometteuse »), et un vendeur inventé (« chez Xiaomi ») sur un extrait
+  de 90 caractères. Le titre produit n'est pas contrôlé par `verbatim.ts` — limite
+  assumée, à revoir si un titre recopié apparaît.
 
 - **Décalage horaire visible** : les posts s'affichent avec ~+6h (Asia/Dhaka en
   dur côté Laravel `config/app.php`). Contourné, pas corrigé à la source. Pas un

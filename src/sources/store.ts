@@ -90,6 +90,10 @@ export class SourceStore {
       .all() as Array<{ source: string; n: number }>;
   }
 
+  findById(id: string): SourceItem | undefined {
+    return this.db.prepare('SELECT * FROM source_items WHERE id = ?').get(id) as SourceItem | undefined;
+  }
+
   findByHash(hash: string): SourceItem | undefined {
     return this.db.prepare('SELECT * FROM source_items WHERE hash = ?').get(hash) as SourceItem | undefined;
   }
