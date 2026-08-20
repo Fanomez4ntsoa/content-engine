@@ -310,6 +310,24 @@ d'ajouter la complexité des interactions.
 - **MR sécurité `/search/suggest`** (côté Laravel, branche dédiée) : à faire par
   l'utilisateur avant l'ouverture publique.
 
+## Finition du feed automatisé — reporté Phase 10 (un seul lot transversal)
+
+Deux améliorations d'affichage à regrouper, car elles touchent toutes deux
+contrat + schéma + affichage (autant faire les migrations d'un coup) :
+
+1. **Badge persona dans le feed** : rendre visible qu'un post vient d'une persona
+   LPDP (transparence dans le feed, pas seulement la bio du profil). Décidé au
+   mini-lot personas (niveau minimal fait : nom + bio ; badge feed = Phase 10).
+
+2. **Source structurée cliquable (option B)** : afficher « Source : Frandroid »
+   cliquable au lieu de l'URL brute dans le body. Nécessite : amender le contrat
+   §8 (source en champs structurés, plus dans le body), migration Posts
+   (source_publisher + source_url), Gateway qui stocke, Vue qui affiche (lien
+   sécurisé : https:// validé, rel=noopener, jamais v-html). Le Content Engine a
+   DÉJÀ l'info (publisher + url du SourceItem, estampillée) — il suffit de la
+   mettre dans le payload structuré au lieu du body. PAS de raccourcisseur externe
+   (TinyURL/Bitly) : perte de transparence + dépendance fragile + tracking.
+
 ## Convention de reprise
 
 À chaque reprise de session : lire ce fichier pour l'état, `CLAUDE.md` pour les
