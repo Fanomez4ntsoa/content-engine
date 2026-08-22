@@ -10,7 +10,7 @@ Le Content Engine est la partie « moteur IA » du projet. La partie « platefor
 encore déployée en prod** (choix assumé : on déploie tout ensemble quand le
 moteur est prêt). Les deux communiquent via le contrat `docs/CONTRACT.md`.
 
-Branche de travail actuelle : `feat/editorial-pipeline` (partie de `feat/llm-generation`).
+Branche de travail actuelle : `fix/language-guard` (partie de `feat/scheduling`).
 
 ## Lots du Content Engine
 
@@ -19,8 +19,12 @@ Branche de travail actuelle : `feat/editorial-pipeline` (partie de `feat/llm-gen
 | CE-Lot 1 | Client Gateway minimal (signer + envoyer, sans IA) | ✅ d9bb731 |
 | CE-Lot 2 | Collecte des sources (RSS → normalisation → dédup) | ✅ 95e2a26 |
 | CE-Lot 3 | LLM local Ollama (génération de drafts, JSON validé) | ✅ 07f781a |
-| CE-Lot 4 | Pipeline éditorial (collecte → filtre → génère → envoie) | 🔄 en cours (4a) |
-| CE-Lot 5 | Scheduling (collecte nocturne 02:00 + veille) | ⬜ |
+| CE-Lot 4 | Pipeline éditorial (collecte → filtre → génère → envoie) | ✅ 4a·4b·4c (4c : 716e252) |
+| CE-Lot 5 | Scheduling (rattrapage au démarrage + veille) | 🔄 9bcef55 — commité, à valider en réel |
+| Correctif 1 | Garde-fou de langue (alphabet latin exigé sur les champs visibles) | 🔄 9eda468 + a68efc5 — à valider en réel |
+
+⚠️ Le lot 5 a corrigé l'intitulé du lot : **pas** de collecte nocturne à 02:00. La machine est un
+PC de bureau éteint la nuit — voir `CLAUDE.md` D.15.
 
 ## CE-Lot 1 — client Gateway (fait)
 
@@ -171,7 +175,7 @@ existante rattrape.
   (reprises de 8 à 11 mots ordinaires).
 - 189 tests verts, `tsc --noEmit` propre. Aucun test n'appelle Ollama.
 
-## Lot en cours — CE-Lot 4 (pipeline éditorial)
+## CE-Lot 4 — pipeline éditorial (fait : 4a·4b·4c)
 
 Collecte → filtre → génère → envoie. Trois dettes du CE-Lot 3 l'attendent (voir
 plus bas). Relire la section « Personas éditoriales » : c'est ici que plusieurs
@@ -182,8 +186,8 @@ Le lot est découpé en trois sous-étapes, chacune prouvée avant la suivante :
 | Sous-étape | Contenu | État |
 |---|---|---|
 | 4a | Personas + scoring de pertinence par persona | ✅ 4c2fef5 |
-| 4b | Assemblage : sélection → génération → attribution de source | ✅ (ce commit) |
-| 4c | Envoi réel bout-en-bout vers le Gateway | ⬜ |
+| 4b | Assemblage : sélection → génération → attribution de source | ✅ ed26819 |
+| 4c | Envoi réel bout-en-bout vers le Gateway | ✅ 716e252 |
 
 ### CE-Lot 4b — assemblage (fait)
 
@@ -232,6 +236,181 @@ quel, rumeur présentée comme rumeur).
 - Les champs `frequency`, `allowed_groups` et `behavior` de la structure Persona
   existent (la forme cible du doc personas §7) mais restent **inutilisés** ici :
   ils appartiennent au scheduling (CE-Lot 5) et aux interactions (hors périmètre).
+
+## CE-Lot 5 — scheduling (commité 9bcef55, à valider en réel)
+
+Le dernier lot du moteur. Il **n'invente aucun composant** : il enveloppe le pipeline du 4c dans
+une couche temporelle. `src/scheduler/` n'importe ni Ollama, ni la base, ni le Gateway — le cycle
+lui est injecté, ce qui rend toute la logique temporelle testable sans attendre trois heures.
+
+### Le modèle retenu, et pourquoi pas un cron
+
+La contrainte machine a décidé de la conception : PC de bureau (Windows/WSL) allumé ~6h30-7h,
+éteint ~21h. **Un cron nocturne ne se déclencherait jamais.** D'où deux mécanismes :
+
+| | |
+|---|---|
+| Rattrapage au démarrage | Plus de `startup_catchup_hours` (4 h) depuis le dernier cycle → cycle immédiat. L'écart mesuré vaut la durée de l'extinction : le déclenchement s'aligne sur l'heure RÉELLE d'allumage. |
+| Veille périodique | Un cycle toutes les `veille_interval_hours` (3 h), tant que le process tourne. Compté depuis la FIN du cycle précédent. |
+| Arrêt | Naturel : le PC s'éteint, le process meurt. Pas de daemon. `last_run_at` persisté reprend le fil le lendemain. |
+
+Process **au premier plan**, lancé à la main le matin (`npm run schedule -- --send`), arrêtable
+par `Ctrl+C`. Pas de service système : pour un test de 2-3 jours, ce qui doit rester sous les yeux
+ne doit pas devenir invisible.
+
+### Les choix qui ont tenu
+
+| Choix | Raison |
+|---|---|
+| Boucle **séquentielle**, pas de `setInterval` | Le chevauchement n'est pas empêché par un verrou, il est impossible **par construction** : la boucle `await` le cycle, puis seulement recalcule l'échéance suivante depuis sa fin. Un `setInterval` arme le tir suivant sans savoir si le précédent est retombé. Le verrou `busy` reste, en ceinture par-dessus les bretelles, parce que `runOnce()` est public. |
+| Cycle **appelé en process**, pas en sous-process | Le sous-process aurait isolé les pannes, mais ne rend qu'un code de sortie — or le plafond de la journée a besoin du NOMBRE de posts créés. Résilience obtenue autrement : `runOnce()` ne lève jamais. |
+| Plafond tenu sur la **journée**, pas par cycle | 3 posts le matin + 2 à 13 h = 5, pas 10. Le reste de la journée est sauté sans dépenser une seconde de GPU. |
+| `/health` **avant** toute génération | Il n'est soumis ni au kill switch ni au plafond (D.10) : il dit `remaining_today` quand tout le reste refuserait. Le plafond effectif est le plus bas des deux. |
+| Seuls les `201` décrémentent | Un `200 duplicate:true` n'écrit rien côté Laravel — le compter fermerait la journée sur un post fantôme. |
+| Un `429` **ferme la journée**, un `503` non | Le plafond du Gateway ne rouvrira pas avant demain ; le kill switch peut rouvrir dans l'heure. |
+| État en **fichier JSON**, pas dans `sources.db` | Le scheduler ne touche la base par aucun autre biais. Écriture atomique (tmp + `rename`) : le PC est coupé à l'interrupteur tous les soirs, un JSON tronqué est un incident ATTENDU. Un état illisible repart à neuf **en le disant** — repartir à zéro remet aussi le plafond du jour à zéro. |
+| Frontière du jour = `Europe/Paris` | **Corrigé en cours de lot.** Le premier jet comptait en jour UTC, sur une hypothèse fausse (« le Gateway compte en `Asia/Dhaka` »). Vérifié dans le code Laravel : `AutomationQuota::dayWindow()` utilise `config('automation.cap_timezone')`, défaut `Europe/Paris`, le fuseau de l'AUDIENCE — le contrat §7 interdit explicitement `Asia/Dhaka`. En été minuit à Paris vaut 22:00 UTC : un compteur UTC aurait basculé 2 h trop tard et bloqué des places que le Gateway accordait, **sans produire ni erreur ni 429**. `cap_timezone` est désormais en config, sans valeur par défaut, verrouillé par une sentinelle. Voir `CLAUDE.md` D.17. |
+| `npm run schedule` = **plan**, `--send` = boucle | Même sens que `npm run pipeline`. Le risque est ici plus grand : une exécution distraite ne dépose pas un post, elle en dépose toute la journée. |
+
+### Preuve
+
+- **43 tests** de la couche temporelle, horloge simulée : rattrapage (au-dessus / en dessous du
+  seuil / jamais exécuté / horloge dans le futur), cadence de veille, anti-chevauchement (dont un
+  cycle plus long que l'intervalle), plafond sur plusieurs cycles, 429, changement de jour,
+  résilience (cycle qui lève, cycle en échec, disque plein), état corrompu. **Une journée entière
+  s'exécute en 26 ms** — le temps est une dépendance injectée, pas un fait.
+- Frontière du jour : un test rejoue l'instant exact du test Laravel
+  `test_la_fenetre_du_jour_est_calculee_en_europe_paris` (2026-08-18 21:30 UTC → jour parisien du
+  18), plus la bascule à 22:00 UTC, le changement d'heure, et la contre-preuve `Asia/Dhaka`.
+- 333 tests verts au total, `tsc --noEmit` propre.
+- `npm run schedule:demo` — sept scénarios à temps simulé avec le VRAI `Scheduler`.
+- **Épreuve réelle** (Gateway pointé sur un port mort, aucun dépôt possible) : état d'hier lu
+  (5/5, `gateway_closed`) → jour UTC roulé, plafond remis à 0/5 → rattrapage déclenché →
+  `/health` en échec réseau → cycle `failed` **journalisé, pas fatal** → veille replanifiée à +3 h
+  → `Ctrl+C` pendant l'attente → arrêt propre, état réécrit. Aucune seconde de GPU dépensée : la
+  porte `/health` est avant la génération.
+
+### Reste à faire sur ce lot
+
+- **Commité en `9bcef55`**, non poussé. Le code est figé ; c'est la validation en réel qui
+  reste à faire, pas l'écriture.
+- La boucle réelle en `--send` n'a **jamais** été lancée contre le vrai Gateway : le Laravel local
+  répondait sur `:8000` pendant le développement, et lancer un scheduler en envoi réel aurait
+  déposé des posts irréversibles. C'est la première chose à faire à la validation.
+- `veille_interval_hours: 3` et `startup_catchup_hours: 4` sont des valeurs de départ, pas des
+  mesures. À recaler après la Phase 10 selon le rythme réel des flux français.
+- **Au déploiement** : si `AUTOMATION_CAP_TIMEZONE` est renseigné dans le `.env` du Laravel de
+  prod, `cap_timezone` de `config/scheduler.json` doit suivre. C'est un couple à tenir des deux
+  côtés, au même titre que `AUTOMATION_SECRET`.
+
+## Correctif 1 — garde-fou de langue (9eda468 + a68efc5, à valider en réel)
+
+### Ce que le mini-test réel a montré
+
+Sur ~8 posts déposés en deux jours, **un** est arrivé dans le feed avec du texte corrompu : le
+modèle a coupé sa phrase française en plein milieu et soudé derrière un message d'erreur interne,
+en chinois.
+
+```
+…Est-ce suffisant pour motiver un changement d'设备已停止响应，请尝试再次输入或修改您的问题。
+如果您需要关于智能手机和科技的讨论话题…
+```
+
+(« L'appareil ne répond plus, veuillez réessayer ou reformuler votre question. Si vous avez besoin
+de sujets sur les smartphones et la tech… »)
+
+**Il est passé à travers tous les garde-fous, et c'était logique** — aucun ne regardait la langue :
+
+| Garde-fou | Ce qu'il a vu |
+|---|---|
+| `LlmDraftSchema` (zod) | Une chaîne non vide, de bonne longueur, dans le bon champ. Conforme. |
+| `verbatim.ts` | Une reprise de la source de **0 mot** — du chinois n'est copié d'aucun extrait français. |
+| Grammaire d'Ollama (`format`) | Un JSON structurellement parfait. Elle contraint la FORME, pas le contenu. |
+
+Intermittent (1 cas sur ~8), pas systématique. Mais irréversible une fois publié.
+
+### Ce qui a été écrit
+
+`src/generation/language.ts` — fonction pure, déterministe, sans réseau ni disque, isolée comme
+`verbatim.ts` l'est pour l'anti-copie. Branchée dans `generateDraft()` après zod et **avant** la
+mesure de reprise littérale. Nouveau motif de rejet : `foreign_script`.
+
+### Le seuil, et pourquoi celui-là
+
+**Liste blanche d'écritures, pas liste noire.** Toute lettre qui n'est ni `Script=Latin`, ni
+`Common`, ni `Inherited` fait tomber le draft. Énumérer ce qu'on refuse (CJK, cyrillique, arabe)
+aurait reproduit l'impasse déjà rencontrée en D.11 sur le hors-sujet : la liste grossit sans fin
+et laisse toujours passer la famille suivante. La règle positive tient en une ligne et couvre
+l'arménien, le géorgien, le tamoul et le reste sans les avoir jamais nommés.
+
+**Zéro tolérance chiffrée**, moins trois lettres nommées : `μ` (U+03BC), `Ω` (U+03A9), `Ω`
+(U+2126) — de la notation technique, pas de la langue. Trois raisons de ne pas poser un « ≤ 2 » :
+
+1. **Le contrôle porte sur les LETTRES (`\p{L}`), pas sur les caractères.** C'est ce qui vide la
+   question de sa substance : un emoji est un symbole, comme la flèche, l'exposant, l'euro, le
+   tiret cadratin, les guillemets. Rien de tout cela n'est même examiné. La tolérance qu'on serait
+   tenté d'accorder « pour un emoji » protégerait d'un cas qui ne peut pas se produire, en ouvrant
+   une porte qui, elle, peut servir.
+2. **Réduit aux lettres, il n'existe pas de cas légitime à une lettre.** Un texte français ne
+   contient pas « exactement un idéogramme ». Les seules vraies lettres non latines du domaine
+   sont de la notation, et une notation se nomme.
+3. **Un seuil non mesuré n'est pas un seuil.** `MAX_VERBATIM_RUN = 7` est calé sur six mesures
+   réelles et le dit. Ici aucun corpus ne dit combien de lettres non latines un draft honnête peut
+   porter — poser « 2 » serait inventer une donnée.
+
+Et le coût des deux erreurs n'est pas symétrique : un faux rejet coûte un post une fois (la
+retentative existe, et D.14 a déjà tranché qu'une place non pourvue est un résultat normal) ;
+un faux accepté met du texte corrompu dans le feed public, sous le nom d'une persona, et il y reste.
+
+**Le français tech est épargné par construction**, pas par exception : « flagship », « display »,
+« OLED », « gaming », « Snapdragon X2 Elite », « Galaxy Book6 Edge », « Tensor G6 » s'écrivent en
+alphabet latin. Il n'y a aucune liste de mots anglais autorisés à tenir à jour.
+
+### La détection des messages d'erreur en alphabet latin — ÉCARTÉE
+
+Proposée en option, non retenue, et la raison est écrite en clair en bas de `language.ts` :
+
+- c'est exactement la liste noire que le fichier vient d'éviter — chaque modèle, chaque version
+  apporte une formulation de plus ;
+- **aucune de ces phrases n'a été observée ici.** La seule corruption mesurée est en chinois, donc
+  entièrement couverte. Coder contre un défaut jamais vu donne l'illusion d'une couverture ;
+- le risque est réel et asymétrique : « veuillez réessayer », « I cannot » sont des suites de mots
+  ordinaires. Sur un feed qui parle de pannes, de garanties et de SAV, un draft citant un message
+  d'erreur de téléphone ou une consigne constructeur les écrirait légitimement.
+
+Discipline conservée, celle de `MAX_VERBATIM_RUN` : si une corruption en alphabet latin est un
+jour **observée**, elle devient une mesure, et on écrit le code que cette mesure justifie.
+
+### Les décisions de branchement
+
+| Choix | Raison |
+|---|---|
+| Champs visibles seulement (`title`, `body`, `question`) | `source_url` est estampillée depuis le SourceItem, donc lue sur un vrai flux : c'est la seule donnée du draft dont la provenance soit sûre, et un IDN y serait légitime. La soumettre à un contrôle de langue reviendrait à la soupçonner. |
+| Contrôlé **avant** `verbatim.ts` | Sur un texte corrompu, la mesure de reprise est dénuée de sens : elle annoncerait « reprise : 0 » sur le draft le plus abîmé du lot. Le premier garde-fou franchi doit dire la vérité sur ce qui ne va pas. |
+| Rejet par le chemin commun (`DraftRejected`) | Retentative existante, puis abandon de l'article. Aucun traitement particulier, aucun plantage : l'appelant compte des rejets, il n'a pas à connaître leur nature. Exactement ce que fait l'anti-copie. |
+| Itération par **point de code** | Un idéogramme hors du plan multilingue de base tient sur deux unités UTF-16 ; une itération par unité ne verrait que des demi-caractères, invisibles pour `\p{L}`. Verrouillé par un test sur U+2000B. |
+| Table de noms d'écritures pour le MESSAGE seul | Elle n'entre dans aucune décision. Elle peut donc rester incomplète sans qu'un caractère lui échappe : ce qu'elle ne sait pas nommer sort sous « écriture non latine » — et tombe quand même. Verrouillé par un test sur l'arménien. |
+
+### Preuve
+
+- **29 tests** ajoutés, dont le body corrompu réel du mini-test comme fixture. Faux positifs
+  vérifiés explicitement : anglais tech, noms de produits, accents et ligatures, emoji, flèches,
+  exposants, `μ`/`Ω`. Rejets vérifiés : chinois seul, français basculant sur une séquence chinoise,
+  cyrillique, arabe, japonais, coréen, arménien (non nommé), idéogramme hors BMP.
+- Chaîne complète : première tentative corrompue + seconde propre → **le draft passe** ; deux
+  tentatives corrompues → rejet définitif, jamais de troisième essai.
+- Déterminisme vérifié (100 appels, un seul verdict) — les motifs sont sans drapeau `g`, donc sans
+  `lastIndex` qui traîne d'un appel à l'autre.
+- **362 tests verts** au total (333 avant), `tsc --noEmit` propre.
+- `npm run language:demo` — six cas dont le cas réel, sans Ollama ni réseau ni disque.
+
+### Reste à faire sur ce correctif
+
+- **Commité** : le code en `9eda468`, la doc (CLAUDE.md D.18) en `a68efc5`. Non poussé.
+- Le garde-fou n'a **pas** encore été vu rattraper un vrai hoquet en production : le défaut est
+  intermittent (1 sur ~8) et ne se commande pas. À observer au prochain run réel.
+- Le post corrompu déjà déposé dans le feed pendant le mini-test **n'est pas nettoyé par ce
+  correctif** — il est en base côté Laravel. À traiter à la main sur `/admin/automation`.
 
 ## Décision d'architecture à respecter — Personas éditoriales (NE PAS implémenter maintenant)
 
@@ -312,7 +491,7 @@ d'ajouter la complexité des interactions.
 
 ## Finition du feed automatisé — reporté Phase 10 (un seul lot transversal)
 
-Deux améliorations d'affichage à regrouper, car elles touchent toutes deux
+Trois améliorations d'affichage à regrouper, car elles touchent toutes
 contrat + schéma + affichage (autant faire les migrations d'un coup) :
 
 1. **Badge persona dans le feed** : rendre visible qu'un post vient d'une persona
@@ -327,6 +506,15 @@ contrat + schéma + affichage (autant faire les migrations d'un coup) :
    DÉJÀ l'info (publisher + url du SourceItem, estampillée) — il suffit de la
    mettre dans le payload structuré au lieu du body. PAS de raccourcisseur externe
    (TinyURL/Bitly) : perte de transparence + dépendance fragile + tracking.
+
+3. **Images sur les posts** (nouveau, gros chantier — post-test) : casser la
+   monotonie du feed texte-seul. NE PAS reprendre l'image de l'article source
+   (contrefaçon, traçable, risqué). Voie retenue : banque d'images libres de
+   droits (Unsplash/Pexels via API) — image générique pertinente par mots-clés,
+   légale et gratuite. Rouvre le champ media (contrat v2) : transport, sécurité
+   SSRF sur URL externe, stockage Laravel, affichage. Chantier transversal
+   contrat + schéma + Gateway + Content Engine + affichage. À traiter APRÈS le
+   mini-test, groupé avec source cliquable + badge persona.
 
 ## Convention de reprise
 
