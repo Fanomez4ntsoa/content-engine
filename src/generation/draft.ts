@@ -104,6 +104,7 @@ export type Draft = z.infer<typeof DraftSchema>;
 export type RejectionReason =
   | 'invalid_json' // la réponse n'est pas du JSON : prose autour, troncature, guillemets cassés
   | 'schema_violation' // du JSON, mais pas celui-là : champ manquant, vide, hors bornes
+  | 'foreign_script' // conforme au schéma, mais pas écrit en alphabet latin (cf. language.ts)
   | 'verbatim_copy'; // conforme au schéma, mais recopié de la source (cf. verbatim.ts)
 
 /**

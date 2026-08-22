@@ -200,6 +200,96 @@ describe('generateDraft — garde-fou anti-reprise littérale', () => {
   });
 });
 
+describe('generateDraft — garde-fou de langue', () => {
+  /**
+   * Le body corrompu relevé TEL QUEL dans le feed pendant le mini-test réel :
+   * phrase française coupée net, message d'erreur interne du modèle en chinois
+   * soudé derrière. Structurellement irréprochable — chaîne non vide, bonne
+   * longueur, tous les champs présents — donc invisible pour zod, et copié de
+   * nulle part, donc invisible pour le garde-fou anti-reprise.
+   */
+  const CORROMPU = JSON.stringify({
+    ...JSON.parse(GOOD),
+    body:
+      "Est-ce suffisant pour motiver un changement d'设备已停止响应，请尝试再次输入或修改您的问题。" +
+      '如果您需要关于智能手机和科技的讨论话题',
+  });
+
+  it('REJETTE le body corrompu du mini-test', async () => {
+    const { complete } = completerServing(CORROMPU);
+    const outcome = await generateDraft(ITEM, LPDP_ACTU, deps(complete));
+
+    expect(outcome.kind).toBe('rejected');
+    if (outcome.kind !== 'rejected') return;
+    expect(outcome.reason).toBe('foreign_script');
+    expect(outcome.message).toContain('chinois');
+    expect(outcome.attempts).toBe(MAX_ATTEMPTS);
+    expect(complete).toHaveBeenCalledTimes(MAX_ATTEMPTS);
+  });
+
+  it('la retentative EXISTANTE donne sa seconde chance à un draft corrompu', async () => {
+    const { complete, calls } = completerServing(CORROMPU, GOOD);
+    const outcome = await generateDraft(ITEM, LPDP_ACTU, deps(complete));
+
+    expect(outcome.kind).toBe('draft');
+    expect(outcome.attempts).toBe(2);
+    // Aucun traitement particulier : le même prompt est resoumis, comme pour
+    // tous les autres rejets.
+    expect((calls[0] as { prompt: string }).prompt).toBe((calls[1] as { prompt: string }).prompt);
+  });
+
+  it('deux tentatives corrompues → rejet définitif, sans troisième essai', async () => {
+    const { complete } = completerServing(CORROMPU);
+    await generateDraft(ITEM, LPDP_ACTU, deps(complete));
+    expect(complete).toHaveBeenCalledTimes(MAX_ATTEMPTS);
+  });
+
+  it('contrôle aussi le title et la question, pas seulement le body', async () => {
+    for (const field of ['title', 'question'] as const) {
+      const { complete } = completerServing(
+        JSON.stringify({ ...JSON.parse(GOOD), [field]: `${JSON.parse(GOOD)[field]} 设备已停止` }),
+      );
+      const outcome = await generateDraft(ITEM, LPDP_ACTU, deps(complete));
+      expect(outcome.kind === 'rejected' && outcome.reason, field).toBe('foreign_script');
+      expect(outcome.kind === 'rejected' && outcome.message, field).toContain(field);
+    }
+  });
+
+  it('LAISSE PASSER un draft français bourré de termes tech anglais', async () => {
+    const { complete } = completerServing(
+      JSON.stringify({
+        ...JSON.parse(GOOD),
+        body: 'Ce flagship embarque un display OLED et un Snapdragon X2 Elite pensé pour le gaming.',
+      }),
+    );
+    const outcome = await generateDraft(ITEM, LPDP_ACTU, deps(complete));
+    expect(outcome.kind).toBe('draft');
+    expect(outcome.attempts).toBe(1);
+  });
+
+  it('la langue est contrôlée AVANT la reprise littérale', async () => {
+    // Un texte à la fois recopié et corrompu doit sortir en `foreign_script` :
+    // annoncer « reprise littérale » sur du chinois dirait n'importe quoi.
+    const { complete } = completerServing(
+      JSON.stringify({
+        ...JSON.parse(GOOD),
+        body: 'Le consortium annonce une norme commune de charge rapide pour 2027 设备已停止响应，请尝试再次输入。',
+      }),
+    );
+    const outcome = await generateDraft(ITEM, LPDP_ACTU, deps(complete));
+    expect(outcome.kind === 'rejected' && outcome.reason).toBe('foreign_script');
+  });
+
+  it('n’ajoute aucun garde-fou aux champs techniques du draft estampillé', async () => {
+    // `source_url` vient du SourceItem, pas du modèle : le contrôle de langue
+    // ne doit pas s'y appliquer.
+    const item = { ...ITEM, url: 'https://www.numerama.com/charge-rapide?ref=中文', source: 'Numerama' };
+    const { complete } = completerServing(GOOD);
+    const outcome = await generateDraft(item, LPDP_ACTU, deps(complete));
+    expect(outcome.kind).toBe('draft');
+  });
+});
+
 describe('generateDraft — panne d’Ollama', () => {
   it('LAISSE remonter une panne d’infrastructure au lieu de la maquiller en rejet', async () => {
     // Un service arrêté n'est pas « cet article n'a pas été retenu » : le

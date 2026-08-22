@@ -16,7 +16,8 @@
     "collect": "tsx src/collect.ts",
     "generate": "tsx src/generate.ts",
     "score": "tsx src/score.ts",
-    "pipeline": "tsx src/pipeline.ts"
+    "pipeline": "tsx src/pipeline.ts",
+    "language:demo": "tsx src/language-demo.ts"
   },
   "dependencies": {
     "better-sqlite3": "^13.0.3",

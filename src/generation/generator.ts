@@ -2,6 +2,7 @@ import type { SourceItem } from '../sources/source-item.js';
 import { DraftRejected, LLM_DRAFT_JSON_SCHEMA, parseLlmDraft, stampDraft, type Draft, type RejectionReason } from './draft.js';
 import type { PersonaProfile } from './persona.js';
 import { buildPrompt } from './prompt.js';
+import { describeForeignScript, findForeignScriptInDraft } from './language.js';
 import { longestVerbatimRun, MAX_VERBATIM_RUN } from './verbatim.js';
 import type { Completer } from './ollama-client.js';
 
@@ -91,6 +92,7 @@ export async function generateDraft(
 
     try {
       const llm = parseLlmDraft(completion.response);
+      assertLatinScript(llm, completion.response);
       assertNotExtractive(item, llm.body, completion.response);
       const draft = stampDraft({
         llm,
@@ -140,6 +142,33 @@ export async function generateDraft(
     rawResponses,
     prompt,
   };
+}
+
+/**
+ * Rejette un draft dont un champ visible n'est pas écrit en alphabet latin.
+ *
+ * Placé APRÈS la validation de schéma et AVANT la mesure de reprise littérale,
+ * dans cet ordre précis :
+ *
+ *  - après zod, parce qu'il n'y a rien à contrôler dans un champ qui n'existe
+ *    pas ou qui n'est pas une chaîne ;
+ *  - avant `verbatim.ts`, parce qu'un texte corrompu rend une mesure de reprise
+ *    dénuée de sens — du chinois n'est copié d'aucun extrait français, son
+ *    score est nul, et le journal annoncerait « reprise : 0 » sur le draft
+ *    le plus abîmé du lot. Le premier garde-fou franchi doit être celui qui dit
+ *    la vérité sur ce qui ne va pas.
+ *
+ * Le rejet emprunte le chemin commun : un `DraftRejected`, donc la retentative
+ * existante, puis l'abandon de l'article si la seconde tentative est corrompue
+ * elle aussi. Aucun traitement particulier — c'est exactement ce que fait
+ * `verbatim.ts`, et pour la même raison : l'appelant compte des rejets, il n'a
+ * pas à connaître leur nature.
+ */
+function assertLatinScript(llm: { title: string; body: string; question: string }, raw: string): void {
+  const finding = findForeignScriptInDraft(llm);
+  if (finding !== null) {
+    throw new DraftRejected('foreign_script', describeForeignScript(finding), raw);
+  }
 }
 
 /**
