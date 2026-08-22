@@ -69,7 +69,9 @@ src/
     profile.ts          Persona (4a) → PersonaProfile (Lot 3) — le point de jointure
     publication.ts      draft → corps publié + payload + clé d'idempotence
     run.ts              collecte → scoring → sélection → génération → assemblage
-  pipeline.ts           CE-Lot 4b — chaîne complète en dry-run
+  pipeline.ts           CE-Lot 4b/4c — chaîne complète (dry-run par défaut, --send pour envoyer)
+  delivery/             CE-Lot 4c — envoi
+    deposit.ts          Publication → depositPost(), dispositions et arrêts
 prompts/draft-fr.md     le template de génération (voir D.7)
 config/feeds.json       la liste des flux
 config/personas.json    les personas éditoriales
@@ -132,7 +134,8 @@ appartient au CE-Lot 4b.
 `npm run pipeline` (CE-Lot 4b) va jusqu'au bout de la chaîne — collecte, tri, génération,
 assemblage du corps publiable et de la clé d'idempotence — et **s'arrête là**. Le module
 `src/pipeline/` n'importe pas `gateway-client.ts`, et un draft assemblé n'est pas un post :
-c'est un payload prêt, non signé, non envoyé. L'envoi est le CE-Lot 4c.
+c'est un payload prêt, non signé, non envoyé. L'envoi (CE-Lot 4c) vit dans `src/delivery/`,
+hors de `src/pipeline/`, et n'est atteint qu'avec `--send`.
 
 ### 5. `excerpt` n'est pas l'article
 
@@ -258,7 +261,7 @@ trouvés). Il ne lit que la base et les deux fichiers de configuration, n'écrit
 
 `npm run pipeline` accepte `-- --no-collect` (partir du stock en base, aucun réseau) et
 `-- --json` (afficher le payload assemblé). Il collecte par défaut : sans cela, il trierait un
-stock que la fraîcheur a déjà condamné.
+stock que la fraîcheur a déjà condamné. `-- --send` déclenche l'envoi réel (CE-Lot 4c).
 
 ---
 

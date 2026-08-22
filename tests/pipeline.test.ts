@@ -497,16 +497,17 @@ describe('répartition entre personas', () => {
   });
 });
 
-describe('frontière du lot — le dry-run est structurel, pas une intention', () => {
-  // CLAUDE.md D.4 : `npm run pipeline` ne contacte pas le Gateway. Le vérifier
-  // sur le code plutôt que sur une promesse : un `import` ajouté par mégarde au
-  // CE-Lot 4c casserait ce test avant de casser une démo.
+describe('frontière du lot — assembler n’est toujours pas envoyer', () => {
+  // CLAUDE.md D.4 : le module `src/pipeline/` ne contacte pas le Gateway.
+  // Le CE-Lot 4c n'a PAS relâché cette garantie : l'envoi vit dans
+  // `src/delivery/`, et le point de jointure est l'entrée `src/pipeline.ts`.
+  // Vérifié sur le code plutôt que sur une promesse — un `import` ajouté par
+  // mégarde casse ce test avant de casser une démo.
   const sources = [
     'src/pipeline/run.ts',
     'src/pipeline/profile.ts',
     'src/pipeline/publication.ts',
     'src/pipeline/settings.ts',
-    'src/pipeline.ts',
   ];
 
   it("n'importe jamais le client Gateway", () => {
@@ -518,10 +519,25 @@ describe('frontière du lot — le dry-run est structurel, pas une intention', (
   it("n'importe pas non plus la signature HMAC : rien n'est signable ici", () => {
     // L'absence d'`import` est la garantie forte — sans le module, ni
     // `depositPost()` ni `signatureHeader()` ne sont atteignables. Une mention
-    // en commentaire (« sera passée à depositPost() au 4c ») n'est pas un appel.
+    // en commentaire (« passée à depositPost() par le 4c ») n'est pas un appel.
     for (const path of sources) {
       expect(readFileSync(path, 'utf8')).not.toMatch(/from '.*\/signature\.js'/);
     }
+  });
+
+  it("n'importe pas non plus le module d'envoi du 4c", () => {
+    for (const path of sources) {
+      expect(readFileSync(path, 'utf8')).not.toContain('delivery/');
+    }
+  });
+
+  it('ne construit le client Gateway que derrière --send', () => {
+    // Le dry-run reste le DÉFAUT du CE-Lot 4b : sans le drapeau, aucun client
+    // n'est construit, donc `.env` n'a même pas besoin d'AUTOMATION_SECRET.
+    const entry = readFileSync('src/pipeline.ts', 'utf8');
+    expect(entry.match(/new GatewayClient\(/g) ?? []).toHaveLength(1);
+    expect(entry).toContain("const send = process.argv.includes('--send');");
+    expect(entry).toContain('const gateway = send ? new GatewayClient(loadConfig()) : null;');
   });
 });
 
