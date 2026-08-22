@@ -17,6 +17,8 @@
     "generate": "tsx src/generate.ts",
     "score": "tsx src/score.ts",
     "pipeline": "tsx src/pipeline.ts",
+    "schedule": "tsx src/schedule.ts",
+    "schedule:demo": "tsx src/schedule-demo.ts",
     "language:demo": "tsx src/language-demo.ts"
   },
   "dependencies": {

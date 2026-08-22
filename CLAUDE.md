@@ -72,11 +72,19 @@ src/
   pipeline.ts           CE-Lot 4b/4c — chaîne complète (dry-run par défaut, --send pour envoyer)
   delivery/             CE-Lot 4c — envoi
     deposit.ts          Publication → depositPost(), dispositions et arrêts
+  scheduler/            CE-Lot 5 — couche temporelle
+    settings.ts         config/scheduler.json : veille, seuil de rattrapage, plafond du jour
+    state.ts            état persistant (dernier cycle + compteur du jour), écriture atomique
+    cycle.ts            UN cycle = /health → pipeline → envoi
+    loop.ts             rattrapage au démarrage + veille périodique, verrou anti-chevauchement
+  schedule.ts           CE-Lot 5 — le scheduler réel (plan par défaut, --send pour la boucle)
+  schedule-demo.ts      CE-Lot 5 — démonstration à temps simulé, sans réseau ni LLM
 prompts/draft-fr.md     le template de génération (voir D.7)
 config/feeds.json       la liste des flux
 config/personas.json    les personas éditoriales
 config/scoring.json     poids, fenêtre de fraîcheur, seuil, vocabulaire du domaine
 config/pipeline.json    plafond de génération, budget de tentatives, attribution
+config/scheduler.json   cadence de veille, seuil de rattrapage, plafond quotidien
 tests/                  vitest, aucun réseau ni LLM requis
 docs/CONTRACT.md        copie du contrat v1 (voir G)
 SESSION.md              état vivant du projet
@@ -136,6 +144,11 @@ assemblage du corps publiable et de la clé d'idempotence — et **s'arrête là
 `src/pipeline/` n'importe pas `gateway-client.ts`, et un draft assemblé n'est pas un post :
 c'est un payload prêt, non signé, non envoyé. L'envoi (CE-Lot 4c) vit dans `src/delivery/`,
 hors de `src/pipeline/`, et n'est atteint qu'avec `--send`.
+
+Même sens de la sécurité pour le scheduler : `npm run schedule` **n'exécute rien**, il annonce
+seulement quand le prochain cycle partirait. La boucle exige `--send`, comme le pipeline et pour
+une raison plus forte encore — un scheduler lancé par mégarde ne dépose pas un post, il en dépose
+toute la journée. Et `npm run schedule:demo` ne contacte rien du tout : horloge et cycle simulés.
 
 ### 5. `excerpt` n'est pas l'article
 
@@ -238,6 +251,92 @@ La diversité éditoriale n'en a aucun.
 Corollaire : ne pas « optimiser » le taux de remplissage du pipeline. Une place non pourvue
 n'est pas une perte à corriger, c'est le résultat attendu.
 
+### 15. Le scheduler n'est pas un cron — la machine s'éteint la nuit
+
+Le modèle « collecte nocturne à 02:00 » suppose un serveur allumé 24/7. Ce n'est **pas** cette
+machine : PC de bureau allumé vers 6h30-7h, éteint vers 21h. Un créneau fixe nocturne ne se
+déclencherait jamais, et un `cron` système n'a rien à réveiller.
+
+D'où le couple **rattrapage / veille** :
+
+- au démarrage, si plus de `startup_catchup_hours` se sont écoulées depuis le dernier cycle, on
+  rattrape **immédiatement**. L'écart mesuré vaut la durée de l'extinction : le déclenchement
+  s'aligne donc sur l'heure RÉELLE d'allumage, 6h30 comme 9h ;
+- ensuite, un cycle toutes les `veille_interval_hours`, tant que le process tourne.
+
+Deux corollaires à ne pas défaire :
+
+1. **Le seuil de rattrapage (N) doit rester supérieur à l'intervalle de veille (M)**, et le
+   « sinon » du rattrapage compte depuis MAINTENANT, pas depuis `last_run_at`. Sinon N devient un
+   synonyme de M, et fermer puis rouvrir le terminal relance une génération complète à chaque fois.
+   Un `refine` zod le verrouille.
+2. **L'arrêt est naturel** : le PC s'éteint, le process meurt avec lui. Pas de daemon, pas de
+   process fantôme. Le lendemain, `last_run_at` persisté reprend le fil. Ne pas « améliorer » cela
+   en service système : ce serait rendre invisible et non arrêtable ce qui doit rester sous les yeux.
+
+Aucune logique de fuseau **pour décider quand tourner** : la fraîcheur travaille déjà en UTC sur
+`published_at`, et le fuseau local ne change que l'heure d'exécution, pas quels articles sont
+retenus. Une seule exception, et elle n'est pas de la logique locale mais un réglage copié de
+l'autre côté du contrat : la frontière du jour du plafond — voir D.17.
+
+### 16. Le plafond du moteur ne remplace pas celui du Gateway — il lui évite du travail
+
+Deux plafonds coexistent, et ils ne mesurent pas la même chose :
+
+- **celui du Gateway** (`daily_cap`, contrat §7) fait foi. Il compte des posts déposés, y compris
+  les programmés (D.3) et ceux d'une autre exécution. Il répond `429`. Sa frontière de jour est
+  celle de `cap_timezone` — voir D.17.
+- **celui du moteur** (`daily_post_cap`) est un budget local, tenu sur la journée entière et non
+  par cycle. Il n'existe que pour ne pas dépenser du GPU sur des drafts qui se feraient refuser :
+  la génération est payée AVANT la réponse HTTP.
+
+Trois règles qui en découlent :
+
+1. **Le plafond effectif d'un cycle est le plus bas des deux**, `remaining_today` de `/health`
+   compris — et `/health` est interrogé AVANT toute génération, puisqu'il n'est soumis ni au kill
+   switch ni au plafond (D.10).
+2. **Seuls les `201` décrémentent le compteur.** Un `200 duplicate:true` n'a rien écrit côté
+   Laravel ; le compter fermerait la journée sur un post fantôme.
+3. **Un `429` reçu ferme la journée côté moteur** (`gateway_closed`), et les cycles suivants sont
+   sautés sans appeler `/health` ni Ollama. S'acharner ne collectionnerait que des refus
+   identiques. Un `503` (kill switch), lui, ne ferme rien : il peut rouvrir dans l'heure.
+
+Corollaire : le compteur enregistre ce qui a RÉELLEMENT été déposé, jamais une valeur rognée au
+plafond. Sous-compter rouvrirait la journée sur des places déjà prises.
+
+### 17. Les deux plafonds doivent être d'accord sur QUAND un jour commence
+
+Trois fuseaux circulent dans ce projet, et il est très facile de prendre le mauvais :
+
+| Fuseau | Ce qu'il gouverne | Ce qu'il NE gouverne PAS |
+|---|---|---|
+| `Etc/UTC` | le fuseau serveur en prod, `published_at`, la fraîcheur du scoring | **pas** la frontière du plafond |
+| `Asia/Dhaka` | `config('app.timezone')` du Laravel, donc l'écriture de `posted_on` (D.1) | **pas** la frontière du plafond — le contrat §7 l'interdit explicitement |
+| `Europe/Paris` | **la frontière du jour civil du plafond**, des DEUX côtés | rien d'autre |
+
+Côté Laravel, `AutomationQuota::dayWindow()` rend l'instant dans
+`config('automation.cap_timezone')` (défaut `Europe/Paris`, env `AUTOMATION_CAP_TIMEZONE`), prend
+son `startOfDay()` **local**, puis reconvertit en UTC. C'est le fuseau de l'**audience** : une
+frontière calculée en `Asia/Dhaka` ferait basculer le compteur à 19 h heure de Paris.
+
+Le moteur porte donc `cap_timezone` dans `config/scheduler.json`, et il doit rester
+**rigoureusement identique** à celui du Laravel — même exigence que pour `AUTOMATION_SECRET`. Un
+test sentinelle le verrouille, et le champ n'a **aucune valeur par défaut** : un défaut silencieux
+est précisément ce qui laisserait la dérive s'installer.
+
+Ce qu'un désaccord coûte, et pourquoi il est difficile à voir : en été, minuit à Paris vaut 22:00
+UTC la veille. Un compteur en jour UTC basculerait **2 h après** celui du Gateway (1 h en hiver).
+Pendant cette fenêtre, le Gateway accorde des places que le moteur refuse de remplir. La dérive ne
+produit **ni erreur, ni 429** — seulement des posts qui n'ont pas été écrits.
+
+Deux corollaires :
+
+- **Utiliser `Intl`, jamais un décalage codé en dur.** Un jour de changement d'heure dure 23 ou
+  25 h. C'est exactement pour cela que le Laravel écrit `addDay()` et non `addHours(24)`.
+- **Le sens de l'écart est toujours le même** (Paris bascule avant UTC), donc le moteur ne peut que
+  se sous-servir, jamais se sur-servir. Ce n'est pas une raison de le laisser : c'est un bug
+  silencieux, et le seul qui protège encore est le `429`.
+
 ---
 
 ## E. Commandes
@@ -251,6 +350,9 @@ npm run collect     # CE-Lot 2 : collecte réelle des flux vers storage/sources.
 npm run generate    # CE-Lot 3 : génération réelle d'un draft (exige Ollama, PAS le Gateway)
 npm run score       # CE-Lot 4a : tri des articles par persona (ni Ollama, ni Gateway)
 npm run pipeline    # CE-Lot 4b : chaîne complète en DRY-RUN (exige Ollama, PAS le Gateway)
+npm run schedule       # CE-Lot 5 : PLAN — dit quand le prochain cycle partirait, puis sort
+npm run schedule -- --send   # CE-Lot 5 : la boucle réelle, jusqu'à Ctrl+C (exige Ollama ET le Gateway)
+npm run schedule:demo  # CE-Lot 5 : une journée entière à temps simulé (ni réseau, ni LLM, ni disque)
 ```
 
 `npm run generate` accepte un sélecteur : `-- <uuid>` pour un SourceItem précis, `-- 3` pour le
@@ -262,6 +364,9 @@ trouvés). Il ne lit que la base et les deux fichiers de configuration, n'écrit
 `npm run pipeline` accepte `-- --no-collect` (partir du stock en base, aucun réseau) et
 `-- --json` (afficher le payload assemblé). Il collecte par défaut : sans cela, il trierait un
 stock que la fraîcheur a déjà condamné. `-- --send` déclenche l'envoi réel (CE-Lot 4c).
+
+`npm run schedule -- --send` reste **au premier plan** : on le lance à la main le matin, on le
+laisse dans un terminal, `Ctrl+C` l'arrête après le cycle en cours. Pas de service système.
 
 ---
 

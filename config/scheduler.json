@@ -1,0 +1,8 @@
+{
+  "_comment": "Couche temporelle du CE-Lot 5. La machine n'est PAS un serveur : elle est allumée ~6h30-21h30 et éteinte la nuit, donc aucun créneau fixe nocturne ne se déclencherait jamais. D'où le couple rattrapage/veille. startup_catchup_hours (N) est le seuil au démarrage : plus de N heures depuis le dernier cycle, on rattrape tout de suite — c'est ce qui s'adapte à l'heure réelle d'allumage. veille_interval_hours (M) est la cadence tant que le PC tourne. N doit rester SUPÉRIEUR à M : sinon relancer le scheduler deux minutes après l'avoir fermé relancerait un cycle complet, et N ne voudrait plus rien dire. daily_post_cap est le plafond du moteur sur la JOURNÉE, tous cycles confondus — il ne remplace pas le daily_cap du Gateway, qui reste l'autorité (429) : il évite de brûler du GPU pour des posts qui seraient refusés. cap_timezone DOIT être identique à automation.cap_timezone du Laravel (config/automation.php, env AUTOMATION_CAP_TIMEZONE, défaut Europe/Paris) : les deux plafonds doivent être d'accord sur QUAND un nouveau jour commence, sinon ils se désynchronisent chaque nuit. Ce n'est ni UTC, ni le fuseau du serveur, ni Asia/Dhaka de config/app.php — c'est le fuseau de l'AUDIENCE.",
+
+  "veille_interval_hours": 3,
+  "startup_catchup_hours": 4,
+  "daily_post_cap": 5,
+  "cap_timezone": "Europe/Paris"
+}
