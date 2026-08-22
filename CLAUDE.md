@@ -57,6 +57,7 @@ src/
     prompt.ts           chargement et rendu du template
     ollama-client.ts    fetch natif → POST /api/generate
     verbatim.ts         garde-fou anti-reprise littérale
+    language.ts         Correctif 1 — garde-fou de langue (alphabet latin exigé)
     generator.ts        SourceItem + Persona → draft, ou rejet
   generate.ts           CE-Lot 3 — génération réelle
   editorial/            CE-Lot 4a — tri éditorial
@@ -79,6 +80,7 @@ src/
     loop.ts             rattrapage au démarrage + veille périodique, verrou anti-chevauchement
   schedule.ts           CE-Lot 5 — le scheduler réel (plan par défaut, --send pour la boucle)
   schedule-demo.ts      CE-Lot 5 — démonstration à temps simulé, sans réseau ni LLM
+  language-demo.ts      Correctif 1 — le garde-fou de langue sur le cas réel, sans rien contacter
 prompts/draft-fr.md     le template de génération (voir D.7)
 config/feeds.json       la liste des flux
 config/personas.json    les personas éditoriales
@@ -337,6 +339,47 @@ Deux corollaires :
   se sous-servir, jamais se sur-servir. Ce n'est pas une raison de le laisser : c'est un bug
   silencieux, et le seul qui protège encore est le `429`.
 
+### 18. Un texte structurellement valide peut n'être plus du français
+
+Mesuré en réel pendant le mini-test : ~8 posts sur deux jours, **un** post arrivé dans le feed
+avec une phrase coupée net et un message d'erreur interne du modèle, en chinois, soudé derrière
+(« …motiver un changement d'设备已停止响应，请尝试… »). Intermittent, pas systématique — un hoquet
+du 7B. Un seul suffit à salir le feed.
+
+Il est passé partout, et c'était logique : zod voit une chaîne non vide de bonne longueur, et
+`verbatim.ts` mesure la reprise de la SOURCE — du chinois n'est copié d'aucun extrait français,
+son score de reprise est **nul**. Aucun des deux ne regardait la langue.
+
+D'où `language.ts`, troisième application de D.8 : **une liste blanche d'écritures**, jamais une
+liste noire. Énumérer ce qu'on refuse (CJK, cyrillique, arabe) est la même impasse que les
+exclusions persona par persona de D.11 — il resterait l'arménien, le géorgien, le tamoul, et la
+prochaine famille qu'un modèle exhumera. La règle positive tient en une ligne : **on écrit en
+alphabet latin.** Toute lettre qui n'est ni latine, ni `Common`, ni `Inherited` fait tomber le draft.
+
+Trois corollaires à ne pas défaire :
+
+1. **Le contrôle porte sur les LETTRES (`\p{L}`), pas sur les caractères.** C'est ce qui épargne
+   le français tech sans une seule exception à écrire : « flagship », « display », « Snapdragon X2
+   Elite » sont en alphabet latin. Et un emoji, une flèche, un exposant, l'euro sont des SYMBOLES —
+   ils ne sont même pas examinés. La tolérance qu'on serait tenté d'accorder « pour un emoji » n'a
+   donc pas d'objet.
+2. **Zéro tolérance chiffrée**, moins trois lettres nommées (`μ`, `Ω`, `Ω` — de la notation, pas de
+   la langue). Un `≤ 2` serait une constante que rien ne mesure, alors que `MAX_VERBATIM_RUN` est
+   calé sur des mesures réelles et le dit. Une exception nommée se relit dans un `git diff`.
+3. **La langue se contrôle AVANT la reprise littérale.** Sur un texte corrompu, la mesure de
+   reprise est dénuée de sens : elle annoncerait « reprise : 0 » sur le draft le plus abîmé du lot.
+
+Ce qui n'est PAS attrapé, et c'est assumé : une corruption restée en alphabet latin. La détection
+de phrases méta (« as an AI », « veuillez réessayer ») a été **écartée délibérément** — c'est la
+liste noire qu'on vient d'éviter, aucune de ces phrases n'a jamais été observée ici, et « veuillez
+réessayer » est une suite de mots ordinaires sur un feed qui parle de pannes et de SAV. On
+échangerait un faux négatif jamais constaté contre des faux positifs plausibles. Si une corruption
+latine est un jour observée, elle devient une mesure, et on écrit le code que cette mesure justifie.
+
+Enfin, le contrôle ne touche **que** les champs visibles (`title`, `body`, `question`). Pas
+`source_url` : elle est estampillée depuis le SourceItem, donc lue sur un vrai flux — c'est la
+seule donnée du draft dont la provenance soit sûre, et un IDN y serait légitime.
+
 ---
 
 ## E. Commandes
@@ -353,6 +396,7 @@ npm run pipeline    # CE-Lot 4b : chaîne complète en DRY-RUN (exige Ollama, PA
 npm run schedule       # CE-Lot 5 : PLAN — dit quand le prochain cycle partirait, puis sort
 npm run schedule -- --send   # CE-Lot 5 : la boucle réelle, jusqu'à Ctrl+C (exige Ollama ET le Gateway)
 npm run schedule:demo  # CE-Lot 5 : une journée entière à temps simulé (ni réseau, ni LLM, ni disque)
+npm run language:demo  # Correctif 1 : le garde-fou de langue sur le cas réel (fonction pure, ne contacte rien)
 ```
 
 `npm run generate` accepte un sélecteur : `-- <uuid>` pour un SourceItem précis, `-- 3` pour le
