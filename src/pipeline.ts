@@ -22,6 +22,7 @@ import { loadConfig, loadDotEnv, loadOllamaConfig } from './config.js';
 import { GatewayClient } from './gateway-client.js';
 import { loadPersonasFile } from './editorial/persona.js';
 import { loadScoringConfig } from './editorial/scoring.js';
+import { describeCollision, loadTopicConfig } from './editorial/topic.js';
 import { enabledFeeds, loadFeeds } from './sources/feeds.js';
 import { runCollection, totals } from './sources/collect.js';
 import { DEFAULT_DB_PATH, SourceStore } from './sources/store.js';
@@ -31,6 +32,8 @@ import { OllamaClient, OllamaError } from './generation/ollama-client.js';
 import { loadPipelineConfig } from './pipeline/settings.js';
 import { runPipeline, type PipelineEvent } from './pipeline/run.js';
 import { deliverPublications, type DeliveryEvent, type DeliveryRecord } from './delivery/deposit.js';
+import { loadSchedulerConfig } from './scheduler/settings.js';
+import { capDay, loadSchedulerState } from './scheduler/state.js';
 
 function rule(label = ''): void {
   const line = '─'.repeat(88);
@@ -70,6 +73,13 @@ function onEvent(event: PipelineEvent): void {
     }
     case 'scored':
       console.log(`  scoring  : ${event.scanned} articles en base · ${event.eligible} au-dessus du seuil`);
+      break;
+    case 'deduped':
+      console.log(`  sujets   : ${event.dropped.length} candidat(s) écarté(s) pour redite · ${event.kept} restant(s)`);
+      for (const drop of event.dropped) {
+        console.log(`           ✗ ${drop.item.title.slice(0, 56)}…`);
+        console.log(`             ${describeCollision(drop.collision)}`);
+      }
       break;
     case 'attempt':
       console.log(
@@ -144,7 +154,25 @@ async function main(): Promise<number> {
   const client = new OllamaClient(ollamaConfig);
   const { personas, houseStyleRules } = loadPersonasFile();
   const scoring = loadScoringConfig();
+  const topics = loadTopicConfig();
   const config = loadPipelineConfig();
+
+  // LES SUJETS DÉJÀ PUBLIÉS AUJOURD'HUI (Correctif 2).
+  //
+  // Ils sont lus dans le registre du scheduler, seul endroit du moteur qui sache
+  // ce qui a été DÉPOSÉ — et non simplement collecté. Le registre n'est retenu
+  // que s'il porte la journée en cours : sa frontière est celle de
+  // `cap_timezone`, donc celle du plafond du Gateway (CLAUDE.md D.17), et un
+  // registre de la veille ne dit rien du feed d'aujourd'hui.
+  //
+  // ⚠️ Lecture seule. `npm run pipeline -- --send` ne tient PAS le registre : il
+  // ne l'incrémente pas plus qu'il n'incrémente `posted`. Deux exécutions
+  // manuelles dans la même journée peuvent donc se répéter — c'est le scheduler
+  // (`npm run schedule -- --send`) qui est la voie tenue.
+  const schedulerConfig = loadSchedulerConfig();
+  const ledger = loadSchedulerState(new Date(), schedulerConfig.cap_timezone).state.ledger;
+  const publishedTitles =
+    ledger.date === capDay(new Date(), schedulerConfig.cap_timezone) ? ledger.published_titles : [];
   const template = loadPromptTemplate();
 
   // Le client Gateway n'est construit QUE sur le chemin d'envoi : sans `--send`,
@@ -157,6 +185,10 @@ async function main(): Promise<number> {
   console.log(
     `Réglages : plafond ${config.generation_cap} drafts · ${config.max_per_persona} max par persona · ` +
       `budget ${config.max_generation_attempts} tentatives · seuil ${scoring.threshold}`,
+  );
+  console.log(
+    `Sujets   : ${topics.min_shared_keywords} mots-clés communs = même sujet · ` +
+      `${publishedTitles.length} déjà publié(s) aujourd’hui (${ledger.date})`,
   );
 
   if (gateway === null) {
@@ -197,10 +229,11 @@ async function main(): Promise<number> {
   const feeds = enabledFeeds(loadFeeds());
   const started = Date.now();
 
-  const result = await runPipeline(personas, houseStyleRules, scoring, config, {
+  const result = await runPipeline(personas, houseStyleRules, scoring, topics, config, {
     ...(noCollect ? {} : { collect: () => runCollection(feeds, store) }),
     loadItems: () => store.latest(Number.MAX_SAFE_INTEGER),
     generate: (item, profile) => generateDraft(item, profile, { complete: client.complete, template }),
+    publishedTitles,
     onEvent,
   });
   const elapsed = (Date.now() - started) / 1000;
@@ -209,6 +242,10 @@ async function main(): Promise<number> {
   rule('BILAN — GÉNÉRATION');
   console.log(`  articles en base        ${result.scanned}`);
   console.log(`  éligibles (> seuil)     ${result.eligible}`);
+  console.log(
+    `  écartés (même sujet)    ${result.topicDropped.length}` +
+      (publishedTitles.length === 0 ? '' : `  — ${publishedTitles.length} sujet(s) déjà publié(s) aujourd’hui`),
+  );
   console.log(`  générations lancées     ${result.attempts}`);
   console.log(`  drafts retenus          ${result.publications.length} / ${config.generation_cap}`);
   console.log(`  drafts rejetés          ${result.rejections.length}`);
@@ -227,6 +264,14 @@ async function main(): Promise<number> {
   console.log(`  arrêt                   ${STOP_LABEL[result.stopped]}`);
   console.log(`  durée génération        ${elapsed.toFixed(1)} s`);
   if (result.failure !== null) console.log(`  panne                   ${result.failure.message}`);
+
+  if (result.topicDropped.length > 0) {
+    rule('ÉCARTÉS PAR SUJET — la place n’est reprise par personne');
+    for (const drop of result.topicDropped) {
+      console.log(`  ${drop.persona.slug} · score ${drop.score.toFixed(3)} · ${drop.item.title.slice(0, 56)}…`);
+      console.log(`      ${describeCollision(drop.collision)}`);
+    }
+  }
 
   if (result.rejections.length > 0) {
     rule('REJETS — la place a été rendue au candidat suivant');

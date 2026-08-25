@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { deliverPublications, type DeliveryDeps, type DeliveryEvent } from '../src/delivery/deposit.js';
 import { assemblePublication, type Publication } from '../src/pipeline/publication.js';
 import { runPipeline } from '../src/pipeline/run.js';
+import { loadTopicConfig } from '../src/editorial/topic.js';
 import { GatewayClient } from '../src/gateway-client.js';
 import type { DepositOutcome, FetchLike, GatewayErrorCode } from '../src/gateway-client.js';
 import type { EngineConfig } from '../src/config.js';
@@ -13,6 +14,9 @@ import type { SourceItem } from '../src/sources/source-item.js';
 import type { Draft } from '../src/generation/draft.js';
 import type { PostInput } from '../src/contract.js';
 import { idempotencyKeyForBody } from '../src/idempotency.js';
+
+/** La vraie configuration de sujets (Correctif 2) — cf. tests/topic.test.ts. */
+const TOPICS = loadTopicConfig();
 
 /* ─────────────────────────── fixtures ─────────────────────────── */
 
@@ -325,7 +329,7 @@ describe('dry-run — le mode du 4b reste intact', () => {
     );
     void gateway; // construit, jamais passé au pipeline — exactement le dry-run
 
-    const result = await runPipeline([PREMIUM], ['Phrases courtes.'], scoring, CONFIG, {
+    const result = await runPipeline([PREMIUM], ['Phrases courtes.'], scoring, TOPICS, CONFIG, {
       loadItems: () => [source],
       generate: async (i, profile) => ({
         kind: 'draft',

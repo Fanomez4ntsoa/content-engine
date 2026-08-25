@@ -226,7 +226,14 @@ export class Scheduler {
 
     let outcome: CycleOutcome;
     try {
-      outcome = await this.deps.runCycle({ maxPosts: allowed });
+      // Le registre du jour porte AUSSI les sujets déjà publiés (Correctif 2) :
+      // le cycle les passe au pipeline, qui écarte les candidats qui feraient
+      // redite. Le scheduler est le seul à connaître la journée en cours, c'est
+      // donc lui qui les fournit — le pipeline ne calcule aucune frontière.
+      outcome = await this.deps.runCycle({
+        maxPosts: allowed,
+        publishedTitles: this.state.ledger.published_titles,
+      });
     } catch (cause) {
       // Le cycle est du code injecté : il PEUT lever, et le scheduler doit y
       // survivre. C'est la différence entre « la nuit s'est mal passée » et
@@ -242,6 +249,9 @@ export class Scheduler {
         ledger: {
           ...this.state.ledger,
           posted: this.state.ledger.posted + outcome.report.created,
+          // Mêmes titres que `created` : seuls les 201 ont réellement mis
+          // quelque chose dans le feed, et c'est le feed que le filtre protège.
+          published_titles: [...this.state.ledger.published_titles, ...outcome.report.createdTitles],
           gateway_closed: this.state.ledger.gateway_closed || outcome.report.rateLimited,
         },
       };

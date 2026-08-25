@@ -10,7 +10,7 @@ Le Content Engine est la partie « moteur IA » du projet. La partie « platefor
 encore déployée en prod** (choix assumé : on déploie tout ensemble quand le
 moteur est prêt). Les deux communiquent via le contrat `docs/CONTRACT.md`.
 
-Branche de travail actuelle : `fix/language-guard` (partie de `feat/scheduling`).
+Branche de travail actuelle : `fix/topic-dedup` (partie de `feat/scheduling`).
 
 ## Lots du Content Engine
 
@@ -22,6 +22,7 @@ Branche de travail actuelle : `fix/language-guard` (partie de `feat/scheduling`)
 | CE-Lot 4 | Pipeline éditorial (collecte → filtre → génère → envoie) | ✅ 4a·4b·4c (4c : 716e252) |
 | CE-Lot 5 | Scheduling (rattrapage au démarrage + veille) | 🔄 9bcef55 — commité, à valider en réel |
 | Correctif 1 | Garde-fou de langue (alphabet latin exigé sur les champs visibles) | 🔄 9eda468 + a68efc5 — à valider en réel |
+| Correctif 2 | Déduplication par sujet (pas deux posts sur le même produit dans la journée) | 🔄 écrit sur `fix/topic-dedup`, **non commité** — à valider |
 
 ⚠️ Le lot 5 a corrigé l'intitulé du lot : **pas** de collecte nocturne à 02:00. La machine est un
 PC de bureau éteint la nuit — voir `CLAUDE.md` D.15.
@@ -411,6 +412,92 @@ jour **observée**, elle devient une mesure, et on écrit le code que cette mesu
   intermittent (1 sur ~8) et ne se commande pas. À observer au prochain run réel.
 - Le post corrompu déjà déposé dans le feed pendant le mini-test **n'est pas nettoyé par ce
   correctif** — il est en base côté Laravel. À traiter à la main sur `/admin/automation`.
+
+## Correctif 2 — déduplication par sujet (branche `fix/topic-dedup`, NON COMMITÉ)
+
+### Ce que le mini-test réel a montré
+
+Deux posts sont sortis **le même jour, sous Chloé**, tous deux sur le Pixel 11 Pro :
+
+```
+Google Pixel 11 Pro XL : plus abouti et plus cher…
+Google Pixel 11 Pro intégré à notre comparatif de 257 smartphones
+```
+
+Deux URL différentes, donc deux articles distincts. Pour le lecteur du feed, une redite.
+
+**Aucune couche ne pouvait l'attraper, et chacune avait raison de son côté :**
+
+| Couche | Ce qu'elle voyait |
+|---|---|
+| Dédup CE-Lot 2 | Deux `hash` différents — elle porte sur l'URL normalisée (D.6), et deux URL, ce sont bien deux articles. |
+| Round-robin 4b | Deux candidats de la même persona : elle équilibre les **personas**, pas les sujets. |
+| Scoring 4a | Deux bons scores. Un article est noté **pour une persona** (D.12), jamais par rapport aux autres candidats. |
+
+### Ce qui a été écrit
+
+- `src/editorial/topic.ts` — fonction pure, déterministe, sans réseau ni LLM. Isolée comme
+  `verbatim.ts` et `language.ts` le sont pour leurs propres mesures.
+- `config/topics.json` — seuil et mots vides, en configuration.
+- Branché dans `runPipeline()` **entre le scoring et la génération** : après, parce que
+  l'arbitrage a besoin du score ; avant, parce qu'un candidat écarté ne doit coûter aucun
+  appel au LLM.
+- `src/topic-demo.ts` (`npm run topic:demo`) — 5 scénarios, ne contacte rien.
+
+### Le seuil, et pourquoi celui-là
+
+**3 mots-clés significatifs communs dans le titre.** Un nombre absolu, pas une proportion —
+les proportions se trompent précisément sur nos deux cas mesurés, parce qu'elles récompensent
+les titres courts :
+
+| Mesure | Doublon réel (Pixel/Pixel) | Contre-cas (Pixel / Pixel Watch) |
+|---|---|---|
+| Jaccard | 4/11 = **0,36** | 2/4 = **0,50** ❌ |
+| Recouvrement (`∩` / min) | 4/7 = **0,57** | 2/3 = **0,67** ❌ |
+| **Compte absolu** | **4** ✅ | **2** ✅ |
+
+Et il se lit en une phrase : 2 mots communs = marque + gamme, donc une **famille** de produits
+(« Google Pixel » couvre un téléphone et une montre) ; 3 = marque + gamme + modèle, donc un
+**produit**.
+
+Les mots vides sont la **grammaire d'un titre de presse**, pas une liste de sujets indésirables
+(la distinction de D.11/D.18) : mots grammaticaux, vocabulaire de rubrique (« test », « avis »,
+« comparatif » — sans lui, deux Galaxy différents partagent 5 mots), et les mots que tous nos
+articles peuvent porter (« smartphone », « mobile »).
+
+### Les trois décisions
+
+1. **Fenêtre = la journée civile du plafond.** Pas une règle de date de plus : la mémoire est un
+   champ du registre du jour du scheduler (`ledger.published_titles`), que `rollDay()` efface sur
+   la frontière `cap_timezone` (D.17). Le lendemain, le sujet est libre.
+2. **Le mieux scoré garde le sujet**, l'autre est écarté sans réattribution. Un sujet **déjà
+   publié** n'est plus négociable — aucun score ne le déloge.
+3. **La place perdue n'est reprise par personne** (même arbitrage que D.14).
+
+### Comment « les sujets déjà publiés » sont récupérés
+
+`ledger.published_titles` dans `storage/scheduler-state.json`. C'est la seule source fiable :
+la base des sources sait ce qui a été **collecté**, pas ce qui a été **déposé** ; `/health` ne
+rend qu'un compte (`count_today`), jamais la liste des posts, et le contrat est figé en v1.
+Seuls les `201` y entrent (même règle que le compteur, D.16). Le champ porte `default([])` :
+un état écrit avant ce correctif se charge sans remettre le compteur du jour à zéro.
+
+⚠️ **Asymétrie connue, non traitée** : `npm run pipeline -- --send` **lit** le registre mais ne
+l'**écrit** pas — pas plus qu'il n'incrémente `posted` aujourd'hui. Deux exécutions manuelles
+dans la même journée peuvent donc se répéter. La voie tenue est `npm run schedule -- --send`.
+
+### Ambiguïté levée explicitement
+
+« Fenêtre de temps : la même journée » a été implémenté comme **le jour de PUBLICATION du post**,
+pas comme l'écart entre les `published_at` des deux articles. Deux articles sur le même produit
+parus à trois jours d'écart mais tous deux retenus dans le même tour partent **ensemble dans le
+feed** — c'est exactement le défaut observé. Le filtre les déduplique donc. Ce qui « passe hors
+fenêtre », c'est un sujet publié par NOUS un autre jour.
+
+### Vérifications
+
+401 tests verts (32 nouveaux dans `tests/topic.test.ts`, 8 côté scheduler), `tsc --noEmit`
+propre, `npm run topic:demo` : 5 scénarios sur 5 conformes.
 
 ## Décision d'architecture à respecter — Personas éditoriales (NE PAS implémenter maintenant)
 

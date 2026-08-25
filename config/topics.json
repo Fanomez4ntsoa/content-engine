@@ -1,0 +1,34 @@
+{
+  "_comment": "Correctif 2 — déduplication par SUJET (config du filtre qui s'insère entre le scoring et la génération). Mesuré en réel pendant le mini-test : deux posts sortis le même jour sous la même persona, tous deux sur le Pixel 11 Pro, à deux URL différentes — la déduplication du CE-Lot 2 porte sur l'URL, elle ne pouvait pas les voir. min_shared_keywords est le SEUIL, et c'est le cœur du réglage : 3 mots-clés significatifs en commun. Deux, ce serait « marque + gamme » — « Google Pixel 11 » et « Google Pixel Watch » partagent exactement cela, et ce sont deux produits différents. Trois, c'est « marque + gamme + modèle », soit une désignation de produit complète : le cas réel en partage quatre (google, pixel, 11, pro). Les mots vides ne sont PAS une liste de sujets à exclure (ce serait l'impasse de CLAUDE.md D.11) : c'est la grammaire d'un titre de presse, un ensemble fermé par nature. Trois familles, et rien d'autre — mots grammaticaux français, vocabulaire de rubrique (test, avis, comparatif, prix…), et les mots que TOUS nos articles peuvent porter (smartphone, mobile…), qui ne distinguent donc rien ici puisque domain_terms garantit déjà qu'on parle de téléphones.",
+
+  "min_shared_keywords": 3,
+
+  "stopwords": [
+    "le", "la", "les", "un", "une", "des", "du", "de", "au", "aux", "a",
+    "et", "ou", "mais", "donc", "or", "ni", "car", "que", "qui", "quoi", "dont",
+    "ce", "cet", "cette", "ces", "son", "sa", "ses", "leur", "leurs",
+    "notre", "nos", "votre", "vos", "mon", "ma", "mes", "ton", "ta", "tes",
+    "il", "elle", "ils", "elles", "on", "nous", "vous", "je", "tu", "se",
+    "ne", "pas", "plus", "moins", "tres", "trop", "tout", "tous", "toute", "toutes",
+    "meme", "memes", "aussi", "encore", "deja", "enfin", "toujours", "jamais",
+    "sans", "sous", "sur", "dans", "par", "pour", "avec", "chez", "vers",
+    "entre", "apres", "avant", "depuis", "pendant", "contre", "en", "y",
+    "est", "sont", "etre", "ete", "ont", "avoir", "fait", "faire", "va", "vont",
+    "peut", "peuvent", "doit", "doivent", "voici", "voila", "si", "comme",
+    "quand", "alors", "ainsi", "cela", "ca", "rien", "quel", "quelle", "quels", "quelles",
+
+    "test", "tests", "essai", "essais", "avis", "verdict", "comparatif",
+    "comparatifs", "comparaison", "review", "guide", "tuto", "astuce", "astuces",
+    "prix", "tarif", "tarifs", "euro", "euros", "promo", "promotion", "promotions",
+    "solde", "soldes", "reduction", "offre", "offres", "bon", "bons", "plan", "plans",
+    "meilleur", "meilleure", "meilleurs", "meilleures", "pire", "top", "classement",
+    "nouveau", "nouvelle", "nouveaux", "nouvelles", "officiel", "officielle",
+    "sortie", "disponible", "disponibilite", "date", "annonce",
+    "actu", "actualite", "actualites", "news", "article", "dossier", "decouvrez",
+    "complet", "complete", "vraiment", "voir", "savoir", "connaitre",
+
+    "smartphone", "smartphones", "telephone", "telephones", "mobile", "mobiles",
+    "portable", "portables", "appareil", "appareils", "modele", "modeles",
+    "gamme", "gammes", "produit", "produits", "marque", "marques"
+  ]
+}

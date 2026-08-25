@@ -28,6 +28,17 @@ export interface CycleReport {
   generated: number;
   /** 201 — des posts qui existent maintenant côté Laravel. Seul chiffre qui décrémente le plafond. */
   created: number;
+  /**
+   * Titres des articles sources RÉELLEMENT déposés (201), pour la mémoire du
+   * filtre de sujet (Correctif 2).
+   *
+   * Même règle que `created`, et pour la même raison : seuls les 201 comptent.
+   * Un `200 duplicate:true` n'a rien écrit côté Laravel — l'inscrire ferait
+   * garder un sujet au nom d'un post que ce cycle n'a pas publié. Le sens de
+   * l'erreur est d'ailleurs le bon : à incertitude égale, le filtre doit laisser
+   * passer plutôt qu'écarter (voir `topic.ts`).
+   */
+  createdTitles: string[];
   /** 200 `duplicate:true` — rejeu idempotent, rien de neuf publié. */
   duplicates: number;
   /** 429 / 503 — refus délibérés du Gateway. */
@@ -48,6 +59,14 @@ export type CycleOutcome =
 export interface CycleRequest {
   /** Nombre maximal de posts que cette exécution a le droit de déposer. */
   maxPosts: number;
+  /**
+   * Titres des articles déjà déposés PENDANT LA JOURNÉE EN COURS.
+   *
+   * Transmis par le scheduler, qui seul tient le registre du jour. Le cycle ne
+   * les lit pas : il les passe au pipeline, qui en fait la mémoire de son filtre
+   * de sujet. La frontière de jour est donc décidée en un seul endroit.
+   */
+  publishedTitles: string[];
 }
 
 export type CycleEvent =
@@ -59,7 +78,7 @@ export type CycleEvent =
 export interface CycleDeps {
   health: () => Promise<HealthOutcome>;
   /** `runPipeline` câblé sur le vrai stock et le vrai Ollama, plafonné à `cap`. */
-  runPipeline: (cap: number) => Promise<PipelineResult>;
+  runPipeline: (cap: number, publishedTitles: string[]) => Promise<PipelineResult>;
   deliver: (publications: Publication[]) => Promise<DeliveryReport>;
   onEvent?: (event: CycleEvent) => void;
 }
@@ -67,6 +86,7 @@ export interface CycleDeps {
 const emptyReport = (): CycleReport => ({
   generated: 0,
   created: 0,
+  createdTitles: [],
   duplicates: 0,
   refused: 0,
   errors: 0,
@@ -117,7 +137,7 @@ export async function runEditorialCycle(request: CycleRequest, deps: CycleDeps):
   const effective = Math.min(request.maxPosts, h.remaining_today);
   deps.onEvent?.({ kind: 'cap', requested: request.maxPosts, effective });
 
-  const result = await deps.runPipeline(effective);
+  const result = await deps.runPipeline(effective, request.publishedTitles);
   deps.onEvent?.({ kind: 'generated', result });
 
   const failure = result.failure === null ? null : result.failure.message;
@@ -141,6 +161,9 @@ export async function runEditorialCycle(request: CycleRequest, deps: CycleDeps):
     report: {
       generated: result.publications.length,
       created: delivery.created,
+      createdTitles: delivery.records
+        .filter((record) => record.disposition === 'created')
+        .map((record) => record.publication.item.title),
       duplicates: delivery.duplicates,
       refused: delivery.refused,
       errors: delivery.errors,

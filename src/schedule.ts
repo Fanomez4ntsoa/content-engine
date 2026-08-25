@@ -16,6 +16,7 @@ import { loadConfig, loadDotEnv, loadOllamaConfig } from './config.js';
 import { GatewayClient } from './gateway-client.js';
 import { loadPersonasFile } from './editorial/persona.js';
 import { loadScoringConfig } from './editorial/scoring.js';
+import { describeCollision, loadTopicConfig } from './editorial/topic.js';
 import { enabledFeeds, loadFeeds } from './sources/feeds.js';
 import { runCollection, totals } from './sources/collect.js';
 import { DEFAULT_DB_PATH, SourceStore } from './sources/store.js';
@@ -147,12 +148,14 @@ async function main(): Promise<number> {
   const gateway = new GatewayClient(loadConfig());
   const { personas, houseStyleRules } = loadPersonasFile();
   const scoring = loadScoringConfig();
+  const topics = loadTopicConfig();
   const template = loadPromptTemplate();
   const feeds = enabledFeeds(loadFeeds());
 
   console.log(`Ollama    : ${ollamaConfig.baseUrl} · modèle ${ollamaConfig.model}`);
   console.log(`Gateway   : ${loadConfig().gatewayUrl}`);
   console.log(`Personas  : ${personas.map((p) => p.slug).join(', ')}`);
+  console.log(`Sujets    : ${topics.min_shared_keywords} mots-clés communs = même sujet — pas deux posts sur le même produit dans la journée.`);
   console.log('\n🚀 ENVOI RÉEL. Chaque cycle collecte, trie, génère et DÉPOSE. Ctrl+C pour arrêter.\n');
 
   const scheduler = new Scheduler(schedulerConfig, {
@@ -166,7 +169,7 @@ async function main(): Promise<number> {
     runCycle: (request) =>
       runEditorialCycle(request, {
         health: () => gateway.health(),
-        runPipeline: async (cap) => {
+        runPipeline: async (cap, publishedTitles) => {
           // La base est ouverte et refermée À CHAQUE CYCLE : ce process vit
           // douze heures, garder un handle SQLite ouvert tout ce temps n'apporte
           // rien et transforme une corruption passagère en panne de la journée.
@@ -176,6 +179,7 @@ async function main(): Promise<number> {
               personas,
               houseStyleRules,
               scoring,
+              topics,
               // Le plafond du cycle prime sur celui du pipeline quand il est
               // plus bas : c'est ce qui fait tenir le plafond sur la JOURNÉE et
               // pas seulement par exécution.
@@ -183,6 +187,9 @@ async function main(): Promise<number> {
               {
                 collect: () => runCollection(feeds, store),
                 loadItems: () => store.latest(Number.MAX_SAFE_INTEGER),
+                // La mémoire du filtre de sujet : ce que la JOURNÉE a déjà
+                // déposé, tenu par le registre du scheduler (Correctif 2).
+                publishedTitles,
                 generate: (item, profile) => generateDraft(item, profile, { complete: client.complete, template }),
                 onEvent: (event) => {
                   const at = new Date();
@@ -191,6 +198,11 @@ async function main(): Promise<number> {
                     line(at, `   collecte : ${t.read} lus · ${t.inserted} nouveaux · ${t.duplicates} doublons · ${t.failed} en échec`);
                   } else if (event.kind === 'scored') {
                     line(at, `   scoring  : ${event.scanned} articles · ${event.eligible} au-dessus du seuil`);
+                  } else if (event.kind === 'deduped') {
+                    for (const drop of event.dropped) {
+                      line(at, `   ⤫ sujet écarté — ${drop.item.title.slice(0, 44)}`);
+                      line(at, `     ${describeCollision(drop.collision)}`);
+                    }
                   } else if (event.kind === 'draft') {
                     line(at, `   ✓ draft ${event.publication.persona.slug} — ${event.publication.draft.title.slice(0, 56)}`);
                   } else if (event.kind === 'rejected') {

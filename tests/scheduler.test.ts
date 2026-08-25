@@ -56,16 +56,20 @@ const MORNING = Date.UTC(2026, 7, 20, 3, 47);
 function stateAt(lastRun: number | null, posted = 0, gatewayClosed = false): SchedulerState {
   return {
     last_run_at: lastRun === null ? null : new Date(lastRun).toISOString(),
-    ledger: { date: capDay(new Date(MORNING), PARIS), posted, gateway_closed: gatewayClosed },
+    ledger: { date: capDay(new Date(MORNING), PARIS), posted, gateway_closed: gatewayClosed, published_titles: [] },
   };
 }
 
-function ran(created: number, extra: Partial<{ rateLimited: boolean; duplicates: number }> = {}): CycleOutcome {
+function ran(
+  created: number,
+  extra: Partial<{ rateLimited: boolean; duplicates: number; titles: string[] }> = {},
+): CycleOutcome {
   return {
     kind: 'ran',
     report: {
       generated: created,
       created,
+      createdTitles: extra.titles ?? [],
       duplicates: extra.duplicates ?? 0,
       refused: extra.rateLimited === true ? 1 : 0,
       errors: 0,
@@ -81,6 +85,8 @@ interface Harness {
   events: SchedulerEvent[];
   /** Plafond demandé à chaque cycle, dans l'ordre. */
   requests: number[];
+  /** Sujets déjà publiés transmis à chaque cycle, dans l'ordre (Correctif 2). */
+  published: string[][];
   written: SchedulerState[];
 }
 
@@ -100,6 +106,7 @@ function harness(options: {
   const clock = new FakeClock(options.startAt ?? MORNING);
   const events: SchedulerEvent[] = [];
   const requests: number[] = [];
+  const published: string[][] = [];
   const written: SchedulerState[] = [];
   let index = 0;
 
@@ -126,6 +133,7 @@ function harness(options: {
     },
     runCycle: async (request) => {
       requests.push(request.maxPosts);
+      published.push([...request.publishedTitles]);
       clock.advance(options.cycleDurationMs ?? 60_000);
       const step = options.script[index] ?? ran(0);
       index += 1;
@@ -135,7 +143,7 @@ function harness(options: {
   };
 
   const scheduler = new Scheduler(options.config ?? CONFIG, deps);
-  return { scheduler, clock, events, requests, written };
+  return { scheduler, clock, events, requests, published, written };
 }
 
 const started = (events: SchedulerEvent[]): Array<Extract<SchedulerEvent, { kind: 'cycle_started' }>> =>
@@ -350,7 +358,7 @@ describe('plafond journalier', () => {
   it('repart de zéro au changement de jour UTC', async () => {
     const yesterday = Date.UTC(2026, 7, 19, 18, 30);
     const h = harness({
-      state: { last_run_at: new Date(yesterday).toISOString(), ledger: { date: '2026-08-19', posted: 5, gateway_closed: true } },
+      state: { last_run_at: new Date(yesterday).toISOString(), ledger: { date: '2026-08-19', posted: 5, gateway_closed: true, published_titles: [] } },
       script: [ran(2)],
     });
 
@@ -465,6 +473,7 @@ function pipelineResult(count: number, stopped: PipelineResult['stopped'] = 'cap
     collected: null,
     scanned: 100,
     eligible: 10,
+    topicDropped: [],
     attempts: count,
     publications: Array.from({ length: count }, publication),
     rejections: [],
@@ -475,7 +484,17 @@ function pipelineResult(count: number, stopped: PipelineResult['stopped'] = 'cap
 
 function deliveryReport(created: number, rateLimited = false): DeliveryReport {
   const records = [
-    ...Array.from({ length: created }, () => ({ disposition: 'created', code: null }) as unknown as DeliveryRecord),
+    // Le titre de l'article source fait partie du record depuis le Correctif 2 :
+    // c'est lui que le cycle remonte au registre du jour (`createdTitles`).
+    ...Array.from(
+      { length: created },
+      (_, index) =>
+        ({
+          disposition: 'created',
+          code: null,
+          publication: { item: { title: `Article déposé ${index + 1}` } },
+        }) as unknown as DeliveryRecord,
+    ),
     ...(rateLimited ? [{ disposition: 'refused', code: 'rate_limited' } as unknown as DeliveryRecord] : []),
   ];
   return {
@@ -493,7 +512,7 @@ describe('un cycle', () => {
   it('interroge /health AVANT de générer, et s’arrête sur kill switch fermé', async () => {
     let generated = false;
     const outcome = await runEditorialCycle(
-      { maxPosts: 5 },
+      { maxPosts: 5, publishedTitles: [] },
       {
         health: () => Promise.resolve(health({ enabled: false })),
         runPipeline: () => {
@@ -512,7 +531,7 @@ describe('un cycle', () => {
   it('s’arrête avant génération quand le Gateway n’a plus de place (429 annoncé)', async () => {
     let generated = false;
     const outcome = await runEditorialCycle(
-      { maxPosts: 5 },
+      { maxPosts: 5, publishedTitles: [] },
       {
         health: () => Promise.resolve(health({ count: 5, remaining: 0 })),
         runPipeline: () => {
@@ -530,7 +549,7 @@ describe('un cycle', () => {
   it('retient le plus BAS des deux plafonds — celui du Gateway prime', async () => {
     const caps: number[] = [];
     await runEditorialCycle(
-      { maxPosts: 5 },
+      { maxPosts: 5, publishedTitles: [] },
       {
         health: () => Promise.resolve(health({ count: 3, remaining: 2 })),
         runPipeline: (cap) => {
@@ -545,7 +564,7 @@ describe('un cycle', () => {
 
   it('remonte le 429 rencontré à l’envoi', async () => {
     const outcome = await runEditorialCycle(
-      { maxPosts: 5 },
+      { maxPosts: 5, publishedTitles: [] },
       {
         health: () => Promise.resolve(health()),
         runPipeline: () => Promise.resolve(pipelineResult(3)),
@@ -557,7 +576,7 @@ describe('un cycle', () => {
 
   it('traite un /health injoignable comme un échec, pas comme une journée vide', async () => {
     const outcome = await runEditorialCycle(
-      { maxPosts: 5 },
+      { maxPosts: 5, publishedTitles: [] },
       {
         health: () =>
           Promise.resolve({
@@ -577,7 +596,7 @@ describe('un cycle', () => {
   it('n’envoie rien quand le pipeline n’a rien produit', async () => {
     let delivered = false;
     const outcome = await runEditorialCycle(
-      { maxPosts: 5 },
+      { maxPosts: 5, publishedTitles: [] },
       {
         health: () => Promise.resolve(health()),
         runPipeline: () => Promise.resolve(pipelineResult(0, 'no_candidate')),
@@ -593,7 +612,7 @@ describe('un cycle', () => {
 
   it('distingue une panne Ollama sans draft d’une journée sans actualité', async () => {
     const outcome = await runEditorialCycle(
-      { maxPosts: 5 },
+      { maxPosts: 5, publishedTitles: [] },
       {
         health: () => Promise.resolve(health()),
         runPipeline: () => Promise.resolve(pipelineResult(0, 'llm_failure')),
@@ -605,7 +624,7 @@ describe('un cycle', () => {
 
   it('envoie quand même les drafts déjà produits avant une panne Ollama', async () => {
     const outcome = await runEditorialCycle(
-      { maxPosts: 5 },
+      { maxPosts: 5, publishedTitles: [] },
       {
         health: () => Promise.resolve(health()),
         runPipeline: () => Promise.resolve(pipelineResult(2, 'llm_failure')),
@@ -694,7 +713,7 @@ describe('état persistant', () => {
     const h = harness({
       state: {
         last_run_at: new Date(lateNight - 5 * HOUR_MS).toISOString(),
-        ledger: { date: '2026-08-20', posted: 5, gateway_closed: true },
+        ledger: { date: '2026-08-20', posted: 5, gateway_closed: true, published_titles: [] },
       },
       startAt: lateNight,
       script: [ran(1)],
@@ -781,5 +800,139 @@ describe('sleep réel', () => {
     controller.abort();
     await waiting;
     expect(Date.now() - started).toBeLessThan(1_000);
+  });
+});
+
+/* ───────────── Correctif 2 — la mémoire des sujets du jour ───────────── */
+
+describe('registre des sujets publiés (Correctif 2)', () => {
+  it('transmet au cycle les sujets déjà déposés dans la journée', () => {
+    const state = stateAt(MORNING - 5 * HOUR_MS);
+    state.ledger.published_titles = ['Google Pixel 11 Pro XL : plus abouti et plus cher'];
+    const h = harness({ state, script: [ran(1)] });
+
+    return h.scheduler.start().then(() => {
+      expect(h.published[0]).toEqual(['Google Pixel 11 Pro XL : plus abouti et plus cher']);
+    });
+  });
+
+  it('inscrit au registre les titres réellement déposés, et les cumule', async () => {
+    const h = harness({
+      state: stateAt(MORNING - 5 * HOUR_MS),
+      script: [ran(1, { titles: ['Le Fairphone 6 se répare en dix minutes'] }), ran(1, { titles: ['iPhone 17 Pro'] })],
+    });
+
+    await h.scheduler.start();
+
+    // Le second cycle reçoit ce que le premier a déposé : c'est exactement le
+    // scénario « un Pixel à 7 h, un autre proposé à 13 h ».
+    expect(h.published[1]).toEqual(['Le Fairphone 6 se répare en dix minutes']);
+    expect(h.written.at(-1)?.ledger.published_titles).toEqual([
+      'Le Fairphone 6 se répare en dix minutes',
+      'iPhone 17 Pro',
+    ]);
+  });
+
+  it('LA FENÊTRE : le changement de jour efface les sujets, comme il efface le compteur', async () => {
+    // Deux articles sur le même produit à plusieurs jours d'écart sont
+    // acceptables — l'actualité évolue. La fenêtre n'est pas une règle de plus :
+    // c'est celle du plafond (`cap_timezone`), et le registre en hérite.
+    const lateNight = Date.UTC(2026, 7, 20, 22, 30); // 00:30 à Paris, donc le 21
+    const h = harness({
+      startAt: lateNight,
+      state: {
+        last_run_at: new Date(lateNight - 5 * HOUR_MS).toISOString(),
+        ledger: {
+          date: '2026-08-20',
+          posted: 3,
+          gateway_closed: false,
+          published_titles: ['Google Pixel 11 Pro XL : plus abouti et plus cher'],
+        },
+      },
+      script: [ran(1)],
+    });
+
+    await h.scheduler.start();
+
+    expect(h.events.some((e) => e.kind === 'day_rolled')).toBe(true);
+    expect(h.published[0]).toEqual([]);
+  });
+
+  it('un état écrit AVANT le correctif se charge sans remettre le compteur à zéro', () => {
+    // Le champ manque dans les états déjà sur disque. Le refuser ferait repartir
+    // le registre à neuf — donc rouvrirait le plafond du jour sur des places
+    // déjà prises. `default([])` évite précisément cela.
+    const dir = mkdtempSync(join(tmpdir(), 'ce-topic-'));
+    const path = join(dir, 'state.json');
+    writeFileSync(
+      path,
+      JSON.stringify({ last_run_at: '2026-08-22T13:01:27.726Z', ledger: { date: '2026-08-22', posted: 4, gateway_closed: false } }),
+      'utf8',
+    );
+
+    const loaded = loadSchedulerState(new Date(MORNING), PARIS, path);
+
+    expect(loaded.recovered).toBeNull();
+    expect(loaded.state.ledger.posted).toBe(4);
+    expect(loaded.state.ledger.published_titles).toEqual([]);
+  });
+
+  it('un état fraîchement écrit porte le champ, et se relit à l’identique', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ce-topic-'));
+    const path = join(dir, 'state.json');
+    const state = freshState(new Date(MORNING), PARIS);
+    state.ledger.published_titles = ['iPhone 17 Pro : Apple revoit le châssis'];
+
+    saveSchedulerState(state, path);
+
+    expect(loadSchedulerState(new Date(MORNING), PARIS, path).state).toEqual(state);
+  });
+});
+
+describe('titres remontés par un cycle (Correctif 2)', () => {
+  it('ne retient QUE les 201 : un doublon idempotent n’a rien mis dans le feed', async () => {
+    const record = (disposition: string, title: string): DeliveryRecord =>
+      ({ disposition, code: null, publication: { item: { title } } }) as unknown as DeliveryRecord;
+
+    const outcome = await runEditorialCycle(
+      { maxPosts: 5, publishedTitles: [] },
+      {
+        health: () => Promise.resolve(health({ remaining: 5 })),
+        runPipeline: () => Promise.resolve(pipelineResult(2)),
+        deliver: () =>
+          Promise.resolve({
+            records: [record('created', 'Le Fairphone 6 se répare'), record('duplicate', 'iPhone 17 Pro')],
+            created: 1,
+            duplicates: 1,
+            refused: 0,
+            errors: 0,
+            skipped: 0,
+            halt: null,
+          }),
+      },
+    );
+
+    expect(outcome.kind).toBe('ran');
+    if (outcome.kind !== 'ran') return;
+    expect(outcome.report.created).toBe(1);
+    expect(outcome.report.createdTitles).toEqual(['Le Fairphone 6 se répare']);
+  });
+
+  it('passe au pipeline les sujets du jour reçus du scheduler', async () => {
+    let seen: string[] | null = null;
+
+    await runEditorialCycle(
+      { maxPosts: 5, publishedTitles: ['Google Pixel 11 Pro XL'] },
+      {
+        health: () => Promise.resolve(health({ remaining: 5 })),
+        runPipeline: (_cap, publishedTitles) => {
+          seen = publishedTitles;
+          return Promise.resolve(pipelineResult(0, 'no_candidate'));
+        },
+        deliver: () => Promise.resolve(deliveryReport(0)),
+      },
+    );
+
+    expect(seen).toEqual(['Google Pixel 11 Pro XL']);
   });
 });

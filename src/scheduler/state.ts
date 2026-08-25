@@ -29,6 +29,33 @@ export const DailyLedgerSchema = z.object({
    * de se le faire redire.
    */
   gateway_closed: z.boolean(),
+  /**
+   * Titres des ARTICLES SOURCES effectivement déposés aujourd'hui — la mémoire
+   * du filtre de sujet (Correctif 2).
+   *
+   * POURQUOI ICI. C'est la seule source fiable de « ce que nous avons publié
+   * aujourd'hui ». La base des sources ne sait pas ce qui a été publié : elle
+   * stocke ce qui a été COLLECTÉ, et rien ne l'estampille au dépôt. Le Gateway,
+   * lui, ne rend qu'un compte (`/health` : `count_today`), jamais la liste des
+   * posts — et le contrat étant figé en v1, ce n'est pas négociable. Reste ce
+   * registre, qui porte déjà `posted` pour exactement la même journée.
+   *
+   * Il hérite donc de la bonne frontière SANS UNE LIGNE DE PLUS : `rollDay()`
+   * remet le registre à neuf au changement de jour civil de `cap_timezone`, si
+   * bien qu'un sujet publié avant-hier ne peut pas bloquer un candidat
+   * aujourd'hui — la fenêtre du filtre EST celle du plafond, par construction et
+   * non par une seconde règle qu'il faudrait tenir d'accord avec la première.
+   *
+   * Ce sont des TITRES et non des mots-clés déjà calculés : le fichier reste
+   * relisible à l'œil nu, et surtout un réglage de `config/topics.json`
+   * (un mot vide ajouté, le seuil déplacé) s'applique immédiatement au passé du
+   * jour. Des mots-clés figés au dépôt, eux, vieilliraient en silence.
+   *
+   * `default([])` n'est pas de la complaisance : un état écrit avant ce
+   * correctif est parfaitement valide, et le refuser ferait repartir le registre
+   * à zéro — donc rouvrirait le plafond du jour sur des places déjà prises.
+   */
+  published_titles: z.array(z.string()).default([]),
 });
 
 export type DailyLedger = z.infer<typeof DailyLedgerSchema>;
@@ -83,7 +110,7 @@ export function freshState(now: Date, timeZone: string): SchedulerState {
 }
 
 export function freshLedger(now: Date, timeZone: string): DailyLedger {
-  return { date: capDay(now, timeZone), posted: 0, gateway_closed: false };
+  return { date: capDay(now, timeZone), posted: 0, gateway_closed: false, published_titles: [] };
 }
 
 export interface StateLoad {

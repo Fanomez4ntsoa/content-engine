@@ -6,6 +6,7 @@ import { assemblePublication, attributionLine, composeBody, type Publication } f
 import { loadPipelineConfig, PipelineConfigSchema, type PipelineConfig } from '../src/pipeline/settings.js';
 import type { Persona } from '../src/editorial/persona.js';
 import type { ScoringConfig } from '../src/editorial/scoring.js';
+import { loadTopicConfig } from '../src/editorial/topic.js';
 import type { SourceItem } from '../src/sources/source-item.js';
 import type { PersonaProfile } from '../src/generation/persona.js';
 import type { GenerationOutcome } from '../src/generation/generator.js';
@@ -33,6 +34,11 @@ const CONFIG: PipelineConfig = {
   privacy: 'public',
   source_license: 'quote',
 };
+
+// La VRAIE configuration de sujets : le filtre du Correctif 2 traverse tous ces
+// scénarios, ils doivent le faire avec le calibrage réel et non un doublon de
+// laboratoire. Les titres de fixtures ne partagent jamais 3 mots-clés.
+const TOPICS = loadTopicConfig();
 
 const HOUSE_RULES = ['Phrases courtes.', "Aucun conseil d'achat."];
 
@@ -227,7 +233,7 @@ describe('runPipeline', () => {
     });
 
     const seen: Array<{ url: string; slug: string; displayName: string }> = [];
-    const result = await runPipeline([PREMIUM, REPARATION], HOUSE_RULES, SCORING, CONFIG, deps({
+    const result = await runPipeline([PREMIUM, REPARATION], HOUSE_RULES, SCORING, TOPICS, CONFIG, deps({
       loadItems: () => [premiumItem, reparationItem],
       generate: (source, profile) => {
         seen.push({ url: source.url, slug: profile.slug, displayName: profile.displayName });
@@ -246,7 +252,7 @@ describe('runPipeline', () => {
 
   it('collecte AVANT de lire la base', async () => {
     const order: string[] = [];
-    await runPipeline([PREMIUM], HOUSE_RULES, SCORING, CONFIG, deps({
+    await runPipeline([PREMIUM], HOUSE_RULES, SCORING, TOPICS, CONFIG, deps({
       collect: () => {
         order.push('collect');
         return Promise.resolve([]);
@@ -261,7 +267,7 @@ describe('runPipeline', () => {
   });
 
   it('saute la collecte quand elle n’est pas fournie (--no-collect)', async () => {
-    const result = await runPipeline([PREMIUM], HOUSE_RULES, SCORING, CONFIG, deps({
+    const result = await runPipeline([PREMIUM], HOUSE_RULES, SCORING, TOPICS, CONFIG, deps({
       loadItems: () => [],
       generate: (source, profile) => Promise.resolve(accept(source, profile)),
     }));
@@ -276,7 +282,7 @@ describe('runPipeline', () => {
     ];
     const generate = vi.fn((source: SourceItem, profile: PersonaProfile) => Promise.resolve(accept(source, profile)));
 
-    const result = await runPipeline([PREMIUM], HOUSE_RULES, SCORING, CONFIG, deps({
+    const result = await runPipeline([PREMIUM], HOUSE_RULES, SCORING, TOPICS, CONFIG, deps({
       loadItems: () => items,
       generate,
     }));
@@ -295,7 +301,7 @@ describe('runPipeline', () => {
   it('pioche le candidat suivant quand un draft est rejeté — le plafond compte les valides', async () => {
     const items = [item(), item(), item(), item()];
     let call = 0;
-    const result = await runPipeline([PREMIUM], HOUSE_RULES, SCORING, CONFIG, deps({
+    const result = await runPipeline([PREMIUM], HOUSE_RULES, SCORING, TOPICS, CONFIG, deps({
       loadItems: () => items,
       generate: (source, profile) => {
         call += 1;
@@ -313,7 +319,7 @@ describe('runPipeline', () => {
     const items = Array.from({ length: 50 }, () => item());
     const generate = vi.fn(() => Promise.resolve(reject()));
 
-    const result = await runPipeline([PREMIUM], HOUSE_RULES, SCORING, CONFIG, deps({
+    const result = await runPipeline([PREMIUM], HOUSE_RULES, SCORING, TOPICS, CONFIG, deps({
       loadItems: () => items,
       generate,
     }));
@@ -325,7 +331,7 @@ describe('runPipeline', () => {
   });
 
   it('s’arrête proprement quand les candidats sont épuisés avant le plafond', async () => {
-    const result = await runPipeline([PREMIUM], HOUSE_RULES, SCORING, CONFIG, deps({
+    const result = await runPipeline([PREMIUM], HOUSE_RULES, SCORING, TOPICS, CONFIG, deps({
       loadItems: () => [item()],
       generate: (source, profile) => Promise.resolve(accept(source, profile)),
     }));
@@ -335,7 +341,7 @@ describe('runPipeline', () => {
 
   it('dit « aucun article éligible » sur une base vide, sans planter ni générer', async () => {
     const generate = vi.fn(() => Promise.resolve(reject()));
-    const result = await runPipeline([PREMIUM], HOUSE_RULES, SCORING, CONFIG, deps({
+    const result = await runPipeline([PREMIUM], HOUSE_RULES, SCORING, TOPICS, CONFIG, deps({
       loadItems: () => [],
       generate,
     }));
@@ -348,7 +354,7 @@ describe('runPipeline', () => {
 
   it('dit « aucun article éligible » sur une base entièrement périmée', async () => {
     const stale = item({ title: 'Un flagship', excerpt: 'smartphone', published_at: '2026-01-01T00:00:00.000Z' });
-    const result = await runPipeline([PREMIUM], HOUSE_RULES, SCORING, CONFIG, deps({
+    const result = await runPipeline([PREMIUM], HOUSE_RULES, SCORING, TOPICS, CONFIG, deps({
       loadItems: () => [stale],
       generate: (source, profile) => Promise.resolve(accept(source, profile)),
     }));
@@ -360,7 +366,7 @@ describe('runPipeline', () => {
     const items = Array.from({ length: 30 }, () => item());
     const generate = vi.fn(() => Promise.reject(new OllamaError('network_error', 'Ollama ne répond pas')));
 
-    const result = await runPipeline([PREMIUM], HOUSE_RULES, SCORING, CONFIG, deps({
+    const result = await runPipeline([PREMIUM], HOUSE_RULES, SCORING, TOPICS, CONFIG, deps({
       loadItems: () => items,
       generate,
     }));
@@ -374,7 +380,7 @@ describe('runPipeline', () => {
 
   it('laisse remonter une erreur qui n’est pas une panne Ollama', async () => {
     await expect(
-      runPipeline([PREMIUM], HOUSE_RULES, SCORING, CONFIG, deps({
+      runPipeline([PREMIUM], HOUSE_RULES, SCORING, TOPICS, CONFIG, deps({
         loadItems: () => [item()],
         generate: () => Promise.reject(new TypeError('bug de programmation')),
       })),
@@ -414,7 +420,7 @@ describe('répartition entre personas', () => {
       reparationItem(), reparationItem(),
       futurItem(),
     ];
-    const result = await runPipeline(TRIO, HOUSE_RULES, SCORING, WIDE, deps({
+    const result = await runPipeline(TRIO, HOUSE_RULES, SCORING, TOPICS, WIDE, deps({
       loadItems: () => items,
       generate: (source, profile) => Promise.resolve(accept(source, profile)),
     }));
@@ -426,7 +432,7 @@ describe('répartition entre personas', () => {
   it('ne publie jamais un article devant un meilleur article de la MÊME persona', async () => {
     const fort = item({ title: 'Un flagship de plus', excerpt: 'un smartphone' });
     const faible = item({ title: 'Un smartphone de plus', excerpt: 'sans plus' });
-    const result = await runPipeline([PREMIUM], HOUSE_RULES, SCORING, WIDE, deps({
+    const result = await runPipeline([PREMIUM], HOUSE_RULES, SCORING, TOPICS, WIDE, deps({
       loadItems: () => [faible, fort],
       generate: (source, profile) => Promise.resolve(accept(source, profile)),
     }));
@@ -440,7 +446,7 @@ describe('répartition entre personas', () => {
     // Le comblement d'un rejet reste à l'intérieur de la persona : c'est le tour
     // de rôle qui le ramène, pas un repêchage par une autre.
     const rejete = reparationItem();
-    const result = await runPipeline(TRIO, HOUSE_RULES, SCORING, WIDE, deps({
+    const result = await runPipeline(TRIO, HOUSE_RULES, SCORING, TOPICS, WIDE, deps({
       loadItems: () => [rejete, reparationItem(), premiumItem(), futurItem()],
       generate: (source, profile) => Promise.resolve(source.url === rejete.url ? reject() : accept(source, profile)),
     }));
@@ -454,7 +460,7 @@ describe('répartition entre personas', () => {
     // fait rejeter ; sa place n'est reprise par personne, la journée compte un
     // post de moins. `generation_cap` est un maximum, pas un objectif.
     const premium = premiumItem();
-    const result = await runPipeline(TRIO, HOUSE_RULES, SCORING, WIDE, deps({
+    const result = await runPipeline(TRIO, HOUSE_RULES, SCORING, TOPICS, WIDE, deps({
       loadItems: () => [premium, reparationItem(), reparationItem(), futurItem(), futurItem()],
       generate: (source, profile) => Promise.resolve(source.url === premium.url ? reject() : accept(source, profile)),
     }));
@@ -469,7 +475,7 @@ describe('répartition entre personas', () => {
     // Une seule persona a de la matière, quota 2, plafond 4 : deux places
     // restent vides. Une dérive de voix coûte plus cher que deux posts en moins.
     const config: PipelineConfig = { ...WIDE, generation_cap: 4, max_per_persona: 2 };
-    const result = await runPipeline(TRIO, HOUSE_RULES, SCORING, config, deps({
+    const result = await runPipeline(TRIO, HOUSE_RULES, SCORING, TOPICS, config, deps({
       loadItems: () => [reparationItem(), reparationItem(), reparationItem(), reparationItem()],
       generate: (source, profile) => Promise.resolve(accept(source, profile)),
     }));
@@ -482,7 +488,7 @@ describe('répartition entre personas', () => {
   it('sert chaque persona avant de revenir à la première', async () => {
     const config: PipelineConfig = { ...WIDE, generation_cap: 3, max_per_persona: 1 };
     const order: string[] = [];
-    await runPipeline(TRIO, HOUSE_RULES, SCORING, config, deps({
+    await runPipeline(TRIO, HOUSE_RULES, SCORING, TOPICS, config, deps({
       loadItems: () => [premiumItem(), premiumItem(), reparationItem(), futurItem()],
       generate: (source, profile) => {
         order.push(profile.slug);

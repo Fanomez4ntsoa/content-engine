@@ -64,6 +64,7 @@ src/
     persona.ts          Persona + schéma zod, chargé de config/personas.json
     scoring.ts          normalisation du texte, match, fraîcheur, score
     assign.ts           option A : une persona gagne l'article, ou il est écarté
+    topic.ts            Correctif 2 — déduplication par sujet (mots-clés du titre)
   score.ts              CE-Lot 4a — tri réel des articles collectés
   pipeline/             CE-Lot 4b — assemblage
     settings.ts         plafond, budget de tentatives, format d'attribution
@@ -81,12 +82,14 @@ src/
   schedule.ts           CE-Lot 5 — le scheduler réel (plan par défaut, --send pour la boucle)
   schedule-demo.ts      CE-Lot 5 — démonstration à temps simulé, sans réseau ni LLM
   language-demo.ts      Correctif 1 — le garde-fou de langue sur le cas réel, sans rien contacter
+  topic-demo.ts         Correctif 2 — la dédup par sujet sur le cas réel, sans rien contacter
 prompts/draft-fr.md     le template de génération (voir D.7)
 config/feeds.json       la liste des flux
 config/personas.json    les personas éditoriales
 config/scoring.json     poids, fenêtre de fraîcheur, seuil, vocabulaire du domaine
 config/pipeline.json    plafond de génération, budget de tentatives, attribution
 config/scheduler.json   cadence de veille, seuil de rattrapage, plafond quotidien
+config/topics.json      seuil de recouvrement et mots vides de la dédup par sujet
 tests/                  vitest, aucun réseau ni LLM requis
 docs/CONTRACT.md        copie du contrat v1 (voir G)
 SESSION.md              état vivant du projet
@@ -164,7 +167,10 @@ sur le `body` publié, pas sur une copie stockée.
 `hash = SHA-256(url_normalisée)`. Un éditeur qui corrige un titre ou réécrit un chapô
 republie le MÊME article : hasher le texte en referait un item neuf à chaque retouche.
 Corollaire : deux URL distinctes vers un article syndiqué ne sont pas détectées — limite
-assumée, à traiter au CE-Lot 4 si elle se révèle gênante.
+assumée. Elle a effectivement gêné, mais pas sous cette forme : ce sont deux articles
+DIFFÉRENTS sur le même produit qui sont sortis coup sur coup. Voir D.19, qui ajoute un
+second filtre au lieu d'élargir celui-ci — reconnaître un article republié et reconnaître
+un sujet déjà traité ne sont pas la même mesure.
 
 ### 7. Le prompt est de la donnée, pas du code
 
@@ -380,6 +386,64 @@ Enfin, le contrôle ne touche **que** les champs visibles (`title`, `body`, `que
 `source_url` : elle est estampillée depuis le SourceItem, donc lue sur un vrai flux — c'est la
 seule donnée du draft dont la provenance soit sûre, et un IDN y serait légitime.
 
+### 19. Deux articles différents sur le même produit sont un doublon pour le lecteur
+
+Mesuré en réel pendant le mini-test : deux posts sortis le même jour sous Chloé, tous deux
+sur le Pixel 11 Pro — « Google Pixel 11 Pro XL : plus abouti et plus cher… » et « Google
+Pixel 11 Pro intégré à notre comparatif de 257 smartphones ». Deux URL, deux articles, un
+seul sujet. Le feed y lit une redite.
+
+Rien ne pouvait l'attraper, et chaque couche avait raison de son côté : la déduplication du
+CE-Lot 2 porte sur l'URL (D.6) et voit bien deux articles distincts ; le round-robin du 4b
+équilibre les **personas**, pas les sujets ; le scoring note un article **pour une persona**
+(D.12), jamais par rapport aux autres candidats. D'où `editorial/topic.ts`, un filtre placé
+**entre le scoring et la génération** — après, parce que l'arbitrage a besoin du score ;
+avant, parce qu'un candidat écarté ne doit coûter aucun appel au LLM.
+
+Quatre décisions, et elles se tiennent :
+
+1. **« Même sujet » se mesure sur les mots-clés du TITRE**, jamais de l'extrait : c'est le
+   titre qui nomme le produit, l'extrait cite trois concurrents en passant. Le critère est un
+   **nombre absolu** de mots-clés communs — 3 —, pas une proportion. Jaccard et le
+   recouvrement donnent tous deux au contre-exemple un score PLUS HAUT qu'au vrai doublon
+   (0,50 contre 0,36 ; 0,67 contre 0,57), parce qu'ils récompensent les titres courts. Le
+   compte absolu les sépare franchement : 4 contre 2. Et il se lit en une phrase — 2 mots
+   communs, c'est marque + gamme, donc une FAMILLE (« Google Pixel » couvre un téléphone et
+   une montre) ; 3, c'est marque + gamme + modèle, donc un produit.
+2. **La fenêtre est la journée civile, et c'est celle du plafond.** Pas une seconde règle de
+   date à tenir d'accord avec la première : la mémoire du filtre est un champ du registre du
+   jour du scheduler (`published_titles`), que `rollDay()` remet à neuf sur la frontière
+   `cap_timezone` (D.17). Le lendemain, le sujet est libre — l'actualité évolue.
+3. **Le mieux scoré garde le sujet, l'autre est écarté**, sans réattribution à une autre
+   persona : il ne s'agit pas de trouver une autre plume pour le même téléphone. Un sujet
+   **déjà publié**, lui, n'est plus négociable — aucun score ne le déloge.
+4. **La place perdue n'est reprise par personne.** Même arbitrage qu'en D.14, et pour la même
+   raison : quatre posts variés valent mieux que cinq dont deux sur le même produit.
+
+Le vocabulaire est en configuration (`config/topics.json`), et les mots vides y sont **la
+grammaire d'un titre de presse, pas une liste de sujets indésirables** — la distinction de
+D.11 et D.18. Trois familles fermées : les mots grammaticaux ; le vocabulaire de rubrique
+(« test », « avis », « comparatif », « prix »), qui décrit la forme et non le sujet — sans
+lui, deux Galaxy différents partagent cinq mots et passent pour le même ; et les mots que
+TOUS nos articles peuvent porter (« smartphone », « mobile »), qui ne distinguent rien
+puisque `domain_terms` garantit déjà qu'on parle de téléphones.
+
+Deux corollaires à ne pas défaire :
+
+- **Le sens de l'erreur est choisi.** Un faux « même sujet » écarte définitivement du bon
+  contenu ; un doublon manqué coûte un post redondant, une fois. On penche donc vers le faux
+  négatif — d'où le recouvrement franc plutôt qu'un air de famille, et d'où « plus » rangé
+  parmi les mots vides (l'adverbe est bien plus fréquent dans nos flux que le qualificatif
+  d'un « Galaxy S26 Plus »).
+- **Seuls les `201` entrent au registre.** Même règle que le compteur de D.16 : un
+  `200 duplicate:true` n'a rien mis dans le feed, et l'inscrire ferait garder un sujet au nom
+  d'un post que le cycle n'a pas publié.
+
+Ce qui n'est PAS attrapé, et c'est assumé : deux articles sur le même produit dont aucun
+titre ne le nomme de la même façon (« Le successeur du 10 Pro se montre » face à « Google
+Pixel 11 Pro : les specs »). Il faudrait une base de connaissance produit, ou un LLM — et le
+second est précisément ce que D.8 interdit à cette couche.
+
 ---
 
 ## E. Commandes
@@ -397,6 +461,7 @@ npm run schedule       # CE-Lot 5 : PLAN — dit quand le prochain cycle partira
 npm run schedule -- --send   # CE-Lot 5 : la boucle réelle, jusqu'à Ctrl+C (exige Ollama ET le Gateway)
 npm run schedule:demo  # CE-Lot 5 : une journée entière à temps simulé (ni réseau, ni LLM, ni disque)
 npm run language:demo  # Correctif 1 : le garde-fou de langue sur le cas réel (fonction pure, ne contacte rien)
+npm run topic:demo     # Correctif 2 : la dédup par sujet sur le cas réel (fonction pure, ne contacte rien)
 ```
 
 `npm run generate` accepte un sélecteur : `-- <uuid>` pour un SourceItem précis, `-- 3` pour le

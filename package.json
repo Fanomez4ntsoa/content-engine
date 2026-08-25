@@ -19,7 +19,8 @@
     "pipeline": "tsx src/pipeline.ts",
     "schedule": "tsx src/schedule.ts",
     "schedule:demo": "tsx src/schedule-demo.ts",
-    "language:demo": "tsx src/language-demo.ts"
+    "language:demo": "tsx src/language-demo.ts",
+    "topic:demo": "tsx src/topic-demo.ts"
   },
   "dependencies": {
     "better-sqlite3": "^13.0.3",

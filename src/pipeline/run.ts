@@ -1,6 +1,7 @@
 import type { Persona } from '../editorial/persona.js';
 import type { ScoringConfig } from '../editorial/scoring.js';
 import { sortItems, type Assignment } from '../editorial/assign.js';
+import { dedupeByTopic, type TopicCollision, type TopicConfig } from '../editorial/topic.js';
 import type { SourceItem } from '../sources/source-item.js';
 import type { FeedReport } from '../sources/collect.js';
 import type { PersonaProfile } from '../generation/persona.js';
@@ -41,9 +42,26 @@ export interface RejectionRecord {
   attempts: number;
 }
 
+/**
+ * Un candidat écarté par le filtre de sujet (Correctif 2).
+ *
+ * Il n'est PAS rangé avec les `rejections` : un rejet de génération est le
+ * verdict porté sur un draft produit (reprise littérale, écriture non latine),
+ * celui-ci est prononcé AVANT toute génération et ne dit rien du texte — il dit
+ * seulement que le sujet est déjà pris. Les mélanger ferait lire « le modèle a
+ * échoué » là où le moteur a simplement évité une redite.
+ */
+export interface TopicDropRecord {
+  item: SourceItem;
+  persona: Persona;
+  score: number;
+  collision: TopicCollision;
+}
+
 export type PipelineEvent =
   | { kind: 'collected'; reports: FeedReport[] }
   | { kind: 'scored'; scanned: number; eligible: number }
+  | { kind: 'deduped'; kept: number; dropped: TopicDropRecord[] }
   | { kind: 'attempt'; index: number; total: number; item: SourceItem; persona: Persona; score: number }
   | { kind: 'draft'; publication: Publication }
   | { kind: 'rejected'; record: RejectionRecord }
@@ -59,6 +77,22 @@ export interface PipelineDeps {
   loadItems: () => SourceItem[];
   /** Le générateur du CE-Lot 3, ou son mock. */
   generate: (item: SourceItem, profile: PersonaProfile) => Promise<GenerationOutcome>;
+  /**
+   * Titres des articles DÉJÀ DÉPOSÉS pendant la journée en cours — la mémoire
+   * du filtre de sujet (Correctif 2).
+   *
+   * C'est ici, et nulle part ailleurs, que se joue la FENÊTRE DE TEMPS. Le
+   * pipeline ne calcule aucune frontière de jour : il reçoit une liste dont
+   * l'appelant garantit qu'elle porte sur la journée courante. Le scheduler la
+   * tire de son registre du jour, remis à zéro sur la frontière `cap_timezone`
+   * — la MÊME que celle du plafond, donc la même que celle du Gateway
+   * (CLAUDE.md D.17). Deux articles sur le même produit à plusieurs jours
+   * d'écart ne se voient donc jamais : le registre de la veille a été effacé.
+   *
+   * Absente = première exécution de la journée, ou dry-run sans état : rien
+   * n'a encore été publié, la déduplication se joue entre candidats seulement.
+   */
+  publishedTitles?: string[];
   now?: () => Date;
   onEvent?: (event: PipelineEvent) => void;
 }
@@ -67,8 +101,10 @@ export interface PipelineResult {
   collected: FeedReport[] | null;
   /** Articles présents en base après collecte. */
   scanned: number;
-  /** Articles au-dessus du seuil, toutes personas confondues. */
+  /** Articles au-dessus du seuil, toutes personas confondues — AVANT le filtre de sujet. */
   eligible: number;
+  /** Candidats écartés parce que leur sujet était déjà pris (Correctif 2). */
+  topicDropped: TopicDropRecord[];
   /** Générations réellement lancées, rejets compris. */
   attempts: number;
   publications: Publication[];
@@ -120,6 +156,7 @@ export async function runPipeline(
   personas: Persona[],
   houseStyleRules: string[],
   scoring: ScoringConfig,
+  topics: TopicConfig,
   config: PipelineConfig,
   deps: PipelineDeps,
 ): Promise<PipelineResult> {
@@ -133,8 +170,48 @@ export async function runPipeline(
   // 2. Scoring (CE-Lot 4a).
   const items = deps.loadItems();
   const report = sortItems(items, personas, scoring, now());
-  const candidates = byRoundRobin(report.assignments.filter((a) => a.winner !== null), personas);
-  deps.onEvent?.({ kind: 'scored', scanned: items.length, eligible: candidates.length });
+  const eligible = byRoundRobin(report.assignments.filter((a) => a.winner !== null), personas);
+  deps.onEvent?.({ kind: 'scored', scanned: items.length, eligible: eligible.length });
+
+  // 2 bis. Déduplication par SUJET (Correctif 2) — entre le tri et la génération.
+  //
+  // La place est ici et pas ailleurs, pour deux raisons :
+  //
+  //  - APRÈS le scoring, parce que l'arbitrage a besoin du score : à sujet égal,
+  //    c'est le mieux noté qui garde la place ;
+  //  - AVANT la génération, parce qu'un candidat écarté ne doit pas coûter un
+  //    seul appel au LLM. Le GPU est dépensé avant qu'on ait quoi que ce soit à
+  //    jeter, exactement comme pour le plafond (D.16).
+  //
+  // Le perdant est écarté, jamais réattribué à une autre persona : il ne s'agit
+  // pas de trouver une autre plume pour le même produit, c'est le produit qui a
+  // déjà sa place dans le feed du jour.
+  //
+  // CONSÉQUENCE ASSUMÉE, et c'est la même que celle de D.14 : la journée peut
+  // compter un post de moins. Mieux vaut quatre posts variés que cinq dont deux
+  // sur le même téléphone — le lecteur ne voit pas un classement de pertinence,
+  // il voit une redite. Ne pas « récupérer » la place en repêchant le doublon.
+  const deduped = dedupeByTopic(
+    eligible.map((assignment) => ({
+      // Le titre de l'ARTICLE SOURCE : le draft n'existe pas encore, et c'est
+      // le titre du flux qui nomme le produit.
+      title: assignment.item.title,
+      score: assignment.best.score,
+      assignment,
+    })),
+    deps.publishedTitles ?? [],
+    topics,
+  );
+  const candidates = deduped.kept.map((entry) => entry.assignment);
+  const topicDropped: TopicDropRecord[] = deduped.dropped.map(({ candidate, collision }) => ({
+    item: candidate.assignment.item,
+    persona: candidate.assignment.winner as Persona,
+    score: candidate.score,
+    collision,
+  }));
+  if (topicDropped.length > 0) {
+    deps.onEvent?.({ kind: 'deduped', kept: candidates.length, dropped: topicDropped });
+  }
 
   const publications: Publication[] = [];
   const rejections: RejectionRecord[] = [];
@@ -146,7 +223,8 @@ export async function runPipeline(
     return {
       collected,
       scanned: items.length,
-      eligible: candidates.length,
+      eligible: eligible.length,
+      topicDropped,
       attempts,
       publications,
       rejections,

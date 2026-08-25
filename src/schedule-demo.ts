@@ -114,7 +114,12 @@ const THIS_MORNING = Date.UTC(2026, 7, 20, 3, 47); // 06:47 à Tana, allumage du
 function stateOf(lastRun: number | null, posted = 0): SchedulerState {
   return {
     last_run_at: lastRun === null ? null : new Date(lastRun).toISOString(),
-    ledger: { date: capDay(new Date(lastRun ?? THIS_MORNING), CONFIG.cap_timezone), posted, gateway_closed: false },
+    ledger: {
+      date: capDay(new Date(lastRun ?? THIS_MORNING), CONFIG.cap_timezone),
+      posted,
+      gateway_closed: false,
+      published_titles: [],
+    },
   };
 }
 
@@ -165,6 +170,7 @@ function ran(created: number, rateLimited = false): CycleOutcome {
     report: {
       generated: created,
       created,
+      createdTitles: [],
       duplicates: 0,
       refused: rateLimited ? 1 : 0,
       errors: 0,
@@ -320,7 +326,7 @@ async function scenario7(): Promise<void> {
     startAt: lateNight,
     state: {
       last_run_at: new Date(lateNight - 5 * HOUR_MS).toISOString(),
-      ledger: { date: '2026-08-20', posted: 5, gateway_closed: true },
+      ledger: { date: '2026-08-20', posted: 5, gateway_closed: true, published_titles: [] },
     },
     script: [ran(2)],
     ticks: 1,
