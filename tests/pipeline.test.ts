@@ -24,6 +24,8 @@ const SCORING: ScoringConfig = {
   undated_freshness: 0.5,
   threshold: 0.4,
   domain_terms: ['smartphone', 'telephone'],
+  // Correctif 3 hors sujet dans ces scénarios : aucune exclusion de périmètre.
+  off_scope_terms: [],
 };
 
 const CONFIG: PipelineConfig = {

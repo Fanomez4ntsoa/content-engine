@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { z } from 'zod';
+import { findOffScope, type ScopeFinding } from './scope.js';
 import type { Persona } from './persona.js';
 import type { SourceItem } from '../sources/source-item.js';
 
@@ -56,6 +57,17 @@ export const ScoringConfigSchema = z
      * l'espace sans avoir à les énumérer persona par persona.
      */
     domain_terms: z.array(z.string().min(2)).min(1),
+    /**
+     * Correctif 3 — LE PÉRIMÈTRE. Marqueurs qui désignent un objet qui n'est
+     * PAS un téléphone (ordinateurs portables). Ils s'AJOUTENT à
+     * `domain_terms`, ils ne le remplacent pas : la liste blanche dit de quoi
+     * on parle, celle-ci retire les cas où l'objet nommé n'en est pas un.
+     *
+     * Voir `scope.ts` pour la règle et pour ce qu'il ne faut surtout pas y
+     * mettre — « portable » seul (c'est un téléphone en français) et
+     * « tablette » (trop proche du mobile). Une liste vide désactive la règle.
+     */
+    off_scope_terms: z.array(z.string().min(2)),
   })
   .strict()
   .refine((c) => c.max_age_hours > c.fresh_hours, {
@@ -146,6 +158,16 @@ export interface PersonaScore {
   age_hours: number | null;
   /** `false` quand l'article ne contient aucun terme du domaine : le score est alors nul. */
   in_domain: boolean;
+  /**
+   * Renseigné quand l'article est hors périmètre (Correctif 3) : le score est
+   * alors nul, quel que soit le sujet et quelle que soit la fraîcheur.
+   *
+   * DISTINCT de `in_domain`. L'article du Galaxy Book6 Edge est dans le domaine
+   * — il nomme « Galaxy », qui est bien un mot de `domain_terms` — et pourtant
+   * hors périmètre : l'objet nommé est un ordinateur. Confondre les deux
+   * rendrait le motif de rejet illisible.
+   */
+  off_scope: ScopeFinding | null;
 }
 
 /** L'article contient-il au moins un mot du domaine ? */
@@ -192,11 +214,16 @@ export function scoreItem(
   const ageHours = ageInHours(item.published_at, now);
   const fresh = freshness(ageHours, config);
   const domain = inDomain(item, config);
+  // Le périmètre se contrôle AVANT de compter les centres d'intérêt : sur un
+  // article d'ordinateur, ce compte n'aurait aucun sens — le vocabulaire est le
+  // même que celui d'un téléphone (OLED, Snapdragon, autonomie), et c'est
+  // précisément pour cela qu'aucune pondération ne pouvait le trier.
+  const offScope = findOffScope(item.title, item.excerpt, config);
 
   const hits: TermHit[] = [];
   let raw = 0;
 
-  if (domain) {
+  if (domain && offScope === null) {
     for (const interest of persona.interests) {
       const inTitle = containsTerm(title, interest.term);
       const inExcerpt = containsTerm(excerpt, interest.term);
@@ -224,5 +251,6 @@ export function scoreItem(
     hits,
     age_hours: ageHours,
     in_domain: domain,
+    off_scope: offScope,
   };
 }

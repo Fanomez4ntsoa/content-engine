@@ -15,9 +15,11 @@
 import { loadPersonas, DEFAULT_PERSONAS_PATH } from './editorial/persona.js';
 import { loadScoringConfig, DEFAULT_SCORING_PATH } from './editorial/scoring.js';
 import { sortItems, type Assignment } from './editorial/assign.js';
+import { describeOffScope } from './editorial/scope.js';
 import { DEFAULT_DB_PATH, SourceStore } from './sources/store.js';
 
 const REASON_LABEL = {
+  off_scope: 'hors périmètre (ordinateur portable, pas un téléphone)',
   out_of_domain: 'hors domaine (aucun mot « téléphone »)',
   below_threshold: 'sous le seuil (dans le domaine, sujet trop faible)',
   stale: 'trop vieux',
@@ -91,7 +93,7 @@ function main(): number {
     );
   }
   console.log(`  ${'ÉCARTÉS'.padEnd(16)} ${String(report.rejected.length).padStart(3)} article(s)`);
-  for (const reason of ['out_of_domain', 'below_threshold', 'stale'] as const) {
+  for (const reason of ['off_scope', 'out_of_domain', 'below_threshold', 'stale'] as const) {
     const n = report.rejected.filter((a) => a.reason === reason).length;
     if (n > 0) console.log(`  ${''.padEnd(16)} ${String(n).padStart(3)}   dont ${REASON_LABEL[reason]}`);
   }
@@ -116,6 +118,19 @@ function main(): number {
   for (const assignment of nearMiss.slice(0, 12)) {
     console.log(`  [${assignment.best.persona.padEnd(15)}]`);
     printLine(assignment, details);
+  }
+
+  // Le périmètre a sa propre section : ce sont des articles qui parlent bien de
+  // tech et passeraient le seuil — les noyer dans « hors domaine » masquerait
+  // exactement ce que le Correctif 3 sert à voir.
+  const offScope = report.rejected.filter((a) => a.reason === 'off_scope');
+  if (offScope.length > 0) {
+    rule('ÉCARTÉS HORS PÉRIMÈTRE (ordinateurs portables)');
+    for (const assignment of offScope) {
+      console.log(`  ${truncate(assignment.item.title, 88)}`);
+      const finding = assignment.best.off_scope;
+      if (finding !== null) console.log(`      ${describeOffScope(finding)}`);
+    }
   }
 
   const outOfDomain = report.rejected.filter((a) => a.reason === 'out_of_domain');

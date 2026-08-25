@@ -21,6 +21,7 @@ const CONFIG: ScoringConfig = {
   undated_freshness: 0.5,
   threshold: 0.4,
   domain_terms: ['smartphone', 'telephone', 'iphone', 'galaxy'],
+  off_scope_terms: ['ordinateur portable', 'pc portable', 'laptop', 'galaxy book'],
 };
 
 const PREMIUM: Persona = {

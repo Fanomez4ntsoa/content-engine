@@ -15,6 +15,15 @@ import type { SourceItem } from '../sources/source-item.js';
  */
 
 export type RejectionReason =
+  /**
+   * Correctif 3 — l'objet nommé n'est pas un téléphone (ordinateur portable).
+   *
+   * Motif SÉPARÉ de `out_of_domain`, et non un cas particulier : un article de
+   * Galaxy Book est bien DANS le domaine (il nomme « Galaxy »), c'est son sujet
+   * qui est hors périmètre. Les confondre ferait lire « ne parle pas de
+   * téléphone » sur un article qui en parle beaucoup.
+   */
+  | 'off_scope'
   /** Aucun mot du domaine : l'article ne parle pas de téléphone. */
   | 'out_of_domain'
   /** Dans le domaine, mais aucune persona n'atteint le seuil. */
@@ -58,11 +67,17 @@ export function assign(
     return { item, winner, best, scores, reason: null };
   }
 
-  const reason: RejectionReason = !best.in_domain
-    ? 'out_of_domain'
-    : best.freshness === 0
-      ? 'stale'
-      : 'below_threshold';
+  // Le périmètre d'abord : c'est le motif le plus fort — il dit que l'article
+  // ne sera JAMAIS publiable, là où « sous le seuil » ou « trop vieux » ne
+  // disent que « pas celui-ci, pas maintenant ».
+  const reason: RejectionReason =
+    best.off_scope !== null
+      ? 'off_scope'
+      : !best.in_domain
+        ? 'out_of_domain'
+        : best.freshness === 0
+          ? 'stale'
+          : 'below_threshold';
 
   return { item, winner: null, best, scores, reason };
 }

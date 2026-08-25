@@ -10,7 +10,7 @@ Le Content Engine est la partie « moteur IA » du projet. La partie « platefor
 encore déployée en prod** (choix assumé : on déploie tout ensemble quand le
 moteur est prêt). Les deux communiquent via le contrat `docs/CONTRACT.md`.
 
-Branche de travail actuelle : `fix/topic-dedup` (partie de `feat/scheduling`).
+Branche de travail actuelle : `fix/scope-mobile` (partie de `feat/scheduling`).
 
 ## Lots du Content Engine
 
@@ -22,7 +22,8 @@ Branche de travail actuelle : `fix/topic-dedup` (partie de `feat/scheduling`).
 | CE-Lot 4 | Pipeline éditorial (collecte → filtre → génère → envoie) | ✅ 4a·4b·4c (4c : 716e252) |
 | CE-Lot 5 | Scheduling (rattrapage au démarrage + veille) | 🔄 9bcef55 — commité, à valider en réel |
 | Correctif 1 | Garde-fou de langue (alphabet latin exigé sur les champs visibles) | 🔄 9eda468 + a68efc5 — à valider en réel |
-| Correctif 2 | Déduplication par sujet (pas deux posts sur le même produit dans la journée) | 🔄 écrit sur `fix/topic-dedup`, **non commité** — à valider |
+| Correctif 2 | Déduplication par sujet (pas deux posts sur le même produit dans la journée) | 🔄 f868f7a — à valider en réel |
+| Correctif 3 | Périmètre : écarte les ordinateurs portables (on reste sur le mobile) | 🔄 écrit sur `fix/scope-mobile`, **non commité** — à valider |
 
 ⚠️ Le lot 5 a corrigé l'intitulé du lot : **pas** de collecte nocturne à 02:00. La machine est un
 PC de bureau éteint la nuit — voir `CLAUDE.md` D.15.
@@ -498,6 +499,78 @@ fenêtre », c'est un sujet publié par NOUS un autre jour.
 
 401 tests verts (32 nouveaux dans `tests/topic.test.ts`, 8 côté scheduler), `tsc --noEmit`
 propre, `npm run topic:demo` : 5 scénarios sur 5 conformes.
+
+## Correctif 3 — périmètre mobile (branche `fix/scope-mobile`, NON COMMITÉ)
+
+### Ce que le mini-test réel a montré
+
+Un article sur le **Samsung Galaxy Book6 Edge** — un ordinateur portable — a été attribué à
+Chloé (persona smartphone haut de gamme) et a produit un post.
+
+Repassage de `storage/sources.db` (311 articles) avec le scoring actuel : sur les **14
+candidats retenus, 2 étaient des ordinateurs**, tous deux chez `lpdp-premium`.
+
+```
+0.600 [lpdp-premium] À peine sortie, le nouveau laptop de Microsoft porté par le Snapdragon X2 Elite…
+0.556 [lpdp-premium] Test Samsung Galaxy Book6 Edge : un 16 pouces OLED performant mais fermé…
+```
+
+Le scoring avait raison sur ses propres termes : `domain_terms` demande qu'un article nomme un
+téléphone, et le titre disait « Samsung **Galaxy** Book6 Edge ». Un article de portable partage
+en outre presque tout le vocabulaire d'un article de téléphone — OLED, Snapdragon, performances,
+pouces. Aucune pondération ne pouvait les séparer.
+
+### Ce qui a été écrit
+
+- `src/editorial/scope.ts` — fonction pure, déterministe, sans réseau ni LLM.
+- `off_scope_terms` dans `config/scoring.json` — 8 marqueurs, deux familles.
+- Branché dans `scoreItem()` : score annulé, et **motif de rejet propre** `off_scope`, distinct
+  d'`out_of_domain` (le Galaxy Book EST dans le domaine — c'est son objet qui n'y est pas).
+- `src/scope-demo.ts` (`npm run scope:demo`) — 9 scénarios + repassage de la vraie base.
+
+### La méthode, et ce que la mesure a réfuté
+
+L'idée naturelle — « marqueur dans le TITRE = c'est le sujet ; dans l'extrait = c'est une
+mention » — **est fausse ici, dans les deux sens** :
+
+| | Titre | Extrait |
+|---|---|---|
+| Galaxy Book6 Edge (à écarter) | aucun mot d'ordinateur | « est un **PC portable** fin et léger » |
+| « Le téléphone qui veut remplacer votre **ordinateur portable** » (à garder) | le marqueur | — |
+| « DeX : transformez votre Galaxy en **ordinateur portable** » (à garder) | le marqueur | — |
+
+Une règle du titre aurait manqué le seul article visé **et** écarté les deux à protéger.
+
+La règle qui tient sur les données : **on retire du texte le morceau qui désigne l'ordinateur,
+puis on regarde s'il reste un téléphone dans la phrase.** L'ancre de sauvetage est
+`domain_terms` lui-même — pas une seconde liste à tenir à jour.
+
+Le retrait est load-bearing : « Galaxy Book » **contient** « galaxy », un mot du domaine.
+Vérifié — retirer « galaxy book » de la liste et l'article du mini-test repasse. Un test
+sentinelle le verrouille.
+
+### Ce qu'on n'a PAS mis, et pourquoi
+
+- **« portable » seul** : en français c'est un téléphone. La base porte « conserver un ancien
+  téléphone portable ». Seules les locutions complètes comptent.
+- **« tablette »** : d'accord avec la suggestion. Trop proche du mobile, et le mot apparaît
+  dans des articles téléphone légitimes — la base en porte un (« ce chargeur alimente un
+  ordinateur portable, un smartphone et une tablette »). Mesuré en outre : la seule tablette de
+  la base (« Test Boox Note Air5 C ») n'a jamais passé le seuil, l'exclure ne gagnerait rien de
+  constaté contre un risque réel.
+- **Les ordinateurs de bureau** : jamais observés au-dessus du seuil. Écrire une règle contre un
+  défaut jamais mesuré, c'est la discipline de `MAX_VERBATIM_RUN` prise à l'envers.
+
+### Vérification sur les vrais articles
+
+```
+base 311 articles · candidats AVANT 14 · APRÈS 12   (2 retirés — exactement les 2 ordinateurs)
+sur les 311 articles, la règle en désigne 6 : tous des ordinateurs, 0 faux positif
+```
+
+Non touchés, alors qu'ils portent le vocabulaire : le chargeur « laptop + smartphone +
+tablette », « téléphone portable de secours », l'enceinte « Bose **Portable** », la liseuse-
+tablette Boox.
 
 ## Décision d'architecture à respecter — Personas éditoriales (NE PAS implémenter maintenant)
 

@@ -65,6 +65,7 @@ src/
     scoring.ts          normalisation du texte, match, fraîcheur, score
     assign.ts           option A : une persona gagne l'article, ou il est écarté
     topic.ts            Correctif 2 — déduplication par sujet (mots-clés du titre)
+    scope.ts            Correctif 3 — périmètre : écarte les ordinateurs portables
   score.ts              CE-Lot 4a — tri réel des articles collectés
   pipeline/             CE-Lot 4b — assemblage
     settings.ts         plafond, budget de tentatives, format d'attribution
@@ -83,10 +84,11 @@ src/
   schedule-demo.ts      CE-Lot 5 — démonstration à temps simulé, sans réseau ni LLM
   language-demo.ts      Correctif 1 — le garde-fou de langue sur le cas réel, sans rien contacter
   topic-demo.ts         Correctif 2 — la dédup par sujet sur le cas réel, sans rien contacter
+  scope-demo.ts         Correctif 3 — le périmètre sur le cas réel + la vraie base, sans rien contacter
 prompts/draft-fr.md     le template de génération (voir D.7)
 config/feeds.json       la liste des flux
 config/personas.json    les personas éditoriales
-config/scoring.json     poids, fenêtre de fraîcheur, seuil, vocabulaire du domaine
+config/scoring.json     poids, fraîcheur, seuil, vocabulaire du domaine, marqueurs hors périmètre
 config/pipeline.json    plafond de génération, budget de tentatives, attribution
 config/scheduler.json   cadence de veille, seuil de rattrapage, plafond quotidien
 config/topics.json      seuil de recouvrement et mots vides de la dédup par sujet
@@ -444,6 +446,58 @@ titre ne le nomme de la même façon (« Le successeur du 10 Pro se montre » fa
 Pixel 11 Pro : les specs »). Il faudrait une base de connaissance produit, ou un LLM — et le
 second est précisément ce que D.8 interdit à cette couche.
 
+### 20. Le domaine dit de quoi on parle ; il ne dit pas que l'objet est un téléphone
+
+Mesuré pendant le mini-test : un article sur le **Samsung Galaxy Book6 Edge** — un ordinateur
+portable — a été attribué à Chloé et a produit un post. Repassage de la base : sur les
+14 candidats retenus, **deux étaient des ordinateurs** (le Galaxy Book et un Surface Laptop),
+tous deux chez la même persona.
+
+Le scoring avait raison sur ses propres termes. `domain_terms` exige qu'un article nomme un
+téléphone (D.11) ; le titre disait « Samsung **Galaxy** Book6 Edge ». Et un article de portable
+partage presque tout le vocabulaire d'un article de téléphone : OLED, Snapdragon, performances,
+autonomie, pouces. **Aucune pondération ne pouvait les séparer — c'est le sujet qui diffère,
+pas le champ lexical.** D'où `editorial/scope.ts`, qui s'AJOUTE au garde-fou de domaine sans le
+remplacer, et son motif de rejet propre, `off_scope` : un Galaxy Book est bien *dans* le
+domaine, c'est son objet qui est hors périmètre. Les confondre ferait lire « ne parle pas de
+téléphone » sur un article qui en parle beaucoup.
+
+**Ce que la mesure a réfuté, et c'est le cœur du correctif.** L'idée naturelle est de se fier à
+la POSITION du marqueur — dans le titre c'est le sujet, dans l'extrait c'est une mention. Les
+données la contredisent dans les deux sens :
+
+- le titre du cas réel ne porte **aucun** mot générique d'ordinateur ; « PC portable » n'est que
+  dans l'extrait. Une règle du titre l'aurait manqué ;
+- les articles à protéger, eux, le portent **en plein titre** : « Le téléphone qui veut
+  remplacer votre ordinateur portable », « DeX : transformez votre Galaxy en ordinateur
+  portable ». Une règle du titre les écarterait.
+
+La règle qui tient sur les données se dit en une phrase : **on retire du texte le morceau qui
+désigne l'ordinateur, puis on regarde s'il reste un téléphone dans la phrase.** L'ancre est
+`domain_terms` lui-même — la question est déjà celle de D.11, une seconde liste divergerait de
+la première au premier constructeur ajouté.
+
+Trois corollaires à ne pas défaire :
+
+1. **Le retrait n'est pas un détail d'implémentation.** « Galaxy Book » CONTIENT « galaxy », qui
+   est un mot du domaine : sans retirer d'abord la gamme nommée, le cas réel se sauve tout seul
+   avec le mot même qui le désigne. Vérifié — retirer « galaxy book » de la liste, et l'article
+   du mini-test repasse. Un test sentinelle le verrouille.
+2. **« portable » seul n'est PAS un marqueur, et ne doit jamais le devenir.** En français c'est
+   un téléphone — la base porte « conserver un ancien téléphone portable ». Seules les locutions
+   complètes comptent : « ordinateur portable », « pc portable ».
+3. **« tablette » non plus.** Trop proche du mobile (même OS, mêmes usages), et le mot apparaît
+   dans des articles téléphone légitimes — la base en porte un : « ce chargeur alimente un
+   ordinateur portable, un smartphone et une tablette ». Mesuré en outre : la seule tablette de
+   la base n'a jamais passé le seuil. L'exclure ne gagnerait rien de constaté contre un risque
+   réel.
+
+Le sens de l'erreur est choisi, et c'est le même qu'en D.19 : **en cas de doute, on garde.**
+Écarter un vrai smartphone est une perte sèche que personne ne verra ; laisser passer un
+ordinateur coûte un post que la validation humaine recale. L'ancre est donc volontairement
+facile à déclencher — un portable qui parle aussi de 5G passe. Mesure de contrôle sur les
+311 articles de la base : la règle en désigne **6**, tous des ordinateurs, aucun faux positif.
+
 ---
 
 ## E. Commandes
@@ -462,6 +516,7 @@ npm run schedule -- --send   # CE-Lot 5 : la boucle réelle, jusqu'à Ctrl+C (ex
 npm run schedule:demo  # CE-Lot 5 : une journée entière à temps simulé (ni réseau, ni LLM, ni disque)
 npm run language:demo  # Correctif 1 : le garde-fou de langue sur le cas réel (fonction pure, ne contacte rien)
 npm run topic:demo     # Correctif 2 : la dédup par sujet sur le cas réel (fonction pure, ne contacte rien)
+npm run scope:demo     # Correctif 3 : le périmètre, cas réels + repassage de la vraie base (lecture seule)
 ```
 
 `npm run generate` accepte un sélecteur : `-- <uuid>` pour un SourceItem précis, `-- 3` pour le

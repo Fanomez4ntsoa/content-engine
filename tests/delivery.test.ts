@@ -314,6 +314,7 @@ describe('dry-run — le mode du 4b reste intact', () => {
       undated_freshness: 0.5,
       threshold: 0.1,
       domain_terms: ['smartphone'],
+      off_scope_terms: ['ordinateur portable', 'pc portable', 'laptop', 'galaxy book'],
     };
     const source = item();
 

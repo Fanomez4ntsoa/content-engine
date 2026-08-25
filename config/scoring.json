@@ -1,5 +1,5 @@
 {
-  "_comment": "Réglages du scoring éditorial (CE-Lot 4a). Calés sur les 71 SourceItem réellement collectés le 2026-08-18 — voir SESSION.md pour la distribution observée. Modifier ces valeurs ne demande aucune modification de code.",
+  "_comment": "Réglages du scoring éditorial (CE-Lot 4a). Calés sur les 71 SourceItem réellement collectés le 2026-08-18 — voir SESSION.md pour la distribution observée. Modifier ces valeurs ne demande aucune modification de code. — Correctif 3 — LE PÉRIMÈTRE. Mesuré pendant le mini-test : deux articles d'ordinateurs portables (Samsung Galaxy Book6 Edge, Microsoft Surface Laptop 8) figuraient parmi les 14 candidats retenus, tous deux attribués à Chloé. Un article de portable partage presque tout le vocabulaire d'un article de téléphone — OLED, Snapdragon, performances, pouces —, et « Galaxy » est un mot du domaine : aucune pondération ne pouvait les séparer, c'est le SUJET qui diffère. La règle (voir src/editorial/scope.ts) retire du texte le morceau qui désigne l'ordinateur, puis regarde s'il reste un téléphone dans la phrase. NE PAS AJOUTER « portable » seul : en français c'est un téléphone (« conserver un ancien téléphone portable » est dans la base). NE PAS AJOUTER « tablette » : trop proche du mobile, et le mot apparaît dans des articles téléphone légitimes. Deux familles ci-dessous : le vocabulaire générique du portable, puis les gammes qui ne sont QUE des ordinateurs.",
 
   "title_weight": 3,
   "excerpt_weight": 1,
@@ -10,6 +10,11 @@
   "undated_freshness": 0.5,
 
   "threshold": 0.4,
+
+  "off_scope_terms": [
+    "ordinateur portable", "pc portable", "laptop", "ultrabook", "notebook",
+    "galaxy book", "macbook", "chromebook"
+  ],
 
   "domain_terms": [
     "smartphone", "telephone", "mobile", "portable", "android", "ios",

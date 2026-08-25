@@ -310,6 +310,7 @@ const SCORING: ScoringConfig = {
   undated_freshness: 0.5,
   threshold: 0.4,
   domain_terms: ['pixel', 'smartphone', 'iphone'],
+  off_scope_terms: [],
 };
 
 const CONFIG: PipelineConfig = {
