@@ -10,7 +10,7 @@ Le Content Engine est la partie « moteur IA » du projet. La partie « platefor
 encore déployée en prod** (choix assumé : on déploie tout ensemble quand le
 moteur est prêt). Les deux communiquent via le contrat `docs/CONTRACT.md`.
 
-Branche de travail actuelle : `fix/scope-mobile` (partie de `feat/scheduling`).
+Branche de travail actuelle : `feat/structured-source` (partie de `feat/scheduling`).
 
 ## Lots du Content Engine
 
@@ -20,10 +20,11 @@ Branche de travail actuelle : `fix/scope-mobile` (partie de `feat/scheduling`).
 | CE-Lot 2 | Collecte des sources (RSS → normalisation → dédup) | ✅ 95e2a26 |
 | CE-Lot 3 | LLM local Ollama (génération de drafts, JSON validé) | ✅ 07f781a |
 | CE-Lot 4 | Pipeline éditorial (collecte → filtre → génère → envoie) | ✅ 4a·4b·4c (4c : 716e252) |
-| CE-Lot 5 | Scheduling (rattrapage au démarrage + veille) | 🔄 9bcef55 — commité, à valider en réel |
-| Correctif 1 | Garde-fou de langue (alphabet latin exigé sur les champs visibles) | 🔄 9eda468 + a68efc5 — à valider en réel |
-| Correctif 2 | Déduplication par sujet (pas deux posts sur le même produit dans la journée) | 🔄 f868f7a — à valider en réel |
-| Correctif 3 | Périmètre : écarte les ordinateurs portables (on reste sur le mobile) | 🔄 écrit sur `fix/scope-mobile`, **non commité** — à valider |
+| CE-Lot 5 | Scheduling (rattrapage au démarrage + veille) | 🔄 9bcef55 — commité, **boucle `--send` jamais lancée** |
+| Correctif 1 | Garde-fou de langue (alphabet latin exigé sur les champs visibles) | 🔄 9eda468 + a68efc5 — actif en réel, défaut jamais reproduit |
+| Correctif 2 | Déduplication par sujet (pas deux posts sur le même produit dans la journée) | ✅ f868f7a — commité |
+| Correctif 3 | Périmètre : écarte les ordinateurs portables (on reste sur le mobile) | ✅ f5509b7 — commité |
+| Visuel 1b | Source en champ structuré, retirée du body | ✅ 5c85980 — **prouvé en réel le 2026-08-25** |
 
 ⚠️ Le lot 5 a corrigé l'intitulé du lot : **pas** de collecte nocturne à 02:00. La machine est un
 PC de bureau éteint la nuit — voir `CLAUDE.md` D.15.
@@ -38,20 +39,28 @@ Client Gateway minimal, **prouvé bout-en-bout** contre le Gateway local :
 - 50 tests verts, `tsc --noEmit` propre, `npm audit` 0 vulnérabilité.
 - Outils : tsx (dev), vitest 4, zod (seule dépendance de prod).
 
-## État du local laissé (mis à jour 2026-08-19)
+## État du local laissé (mis à jour 2026-08-25)
 
 | Élément | État |
 |---|---|
-| Kill switch | **refermé** (`settings.description = '0'`) — défaut fail-safe rétabli |
-| `php artisan serve` | **coupé** (PID 211255) — plus rien sur `:8000` |
-| Post de démo | **post_id 30 conservé**, `pending_review`, user 56 — à traiter sur `/admin/automation` |
-| Plafond du jour | 1/5 consommé le 2026-08-18 (les tentatives sur kill switch fermé n'ont rien écrit) |
+| Kill switch | **refermé** (`settings.description = '0'`) — défaut fail-safe rétabli après la démo 1b |
+| `php artisan serve` | **laissé tournant** sur `:8000` — à couper à la main si besoin |
+| Laravel | `feat/post-source`, arbre propre, HEAD `190730b8` (la source est une RÉVISION de la v1) |
+| Posts de démo | **post_id 42 à 46**, `pending_review` — à traiter sur `/admin/automation`. 42 = `npm run demo` (user 56), 43-46 = pipeline réel sous les 3 personas |
+| Plafond du jour | **5/5 consommé le 2026-08-25** — `remaining_today = 0`, rien d'autre ne partira aujourd'hui |
 | `.env` du Content Engine | présent, gitignoré, `chmod 600` — contient une copie du secret Laravel |
 | Ollama | **installé DANS WSL** (pas celui de Windows), service actif sur `127.0.0.1:11434` |
 | Modèle LLM | `qwen2.5:7b-instruct-q5_K_M` **en place** (`ollama pull` fait, 5,07 Gio) — 5564 MiB de VRAM sur 11264 |
-| `storage/sources.db` | **141 SourceItem**, aucun `published_at` nul — recollecté le 2026-08-19 |
+| `storage/sources.db` | **381 SourceItem**, aucun `published_at` nul — recollecté le 2026-08-25 |
 
-Repères locaux : `lpdp-actu` → `user_id 56`, `daily_cap = 5`, `contract_version = v1`.
+Repères locaux : `lpdp-actu` → `user_id 56`, `daily_cap = 5`, `contract_version = v1`,
+`cap_timezone = Europe/Paris` des deux côtés.
+
+⚠️ Le compteur du scheduler (`storage/scheduler-state.json`) n'a **pas** été incrémenté par ces
+5 dépôts : `npm run pipeline -- --send` ne tient pas le registre, seul `npm run schedule -- --send`
+le fait. Un scheduler lancé aujourd'hui se croirait donc à 0/5 alors que le Gateway est à 5/5 — il
+générerait pour se faire refuser en 429. Attendre demain, ou lancer le scheduler en connaissance
+de cause.
 
 ## Vérifié dans le code du Gateway, pas seulement dans sa doc
 
@@ -239,7 +248,7 @@ quel, rumeur présentée comme rumeur).
   existent (la forme cible du doc personas §7) mais restent **inutilisés** ici :
   ils appartiennent au scheduling (CE-Lot 5) et aux interactions (hors périmètre).
 
-## CE-Lot 5 — scheduling (commité 9bcef55, à valider en réel)
+## CE-Lot 5 — scheduling (commité 9bcef55, boucle `--send` JAMAIS lancée)
 
 Le dernier lot du moteur. Il **n'invente aucun composant** : il enveloppe le pipeline du 4c dans
 une couche temporelle. `src/scheduler/` n'importe ni Ollama, ni la base, ni le Gateway — le cycle
@@ -305,7 +314,7 @@ ne doit pas devenir invisible.
   prod, `cap_timezone` de `config/scheduler.json` doit suivre. C'est un couple à tenir des deux
   côtés, au même titre que `AUTOMATION_SECRET`.
 
-## Correctif 1 — garde-fou de langue (9eda468 + a68efc5, à valider en réel)
+## Correctif 1 — garde-fou de langue (9eda468 + a68efc5, actif en réel, défaut non reproduit)
 
 ### Ce que le mini-test réel a montré
 
@@ -409,12 +418,13 @@ jour **observée**, elle devient une mesure, et on écrit le code que cette mesu
 ### Reste à faire sur ce correctif
 
 - **Commité** : le code en `9eda468`, la doc (CLAUDE.md D.18) en `a68efc5`. Non poussé.
-- Le garde-fou n'a **pas** encore été vu rattraper un vrai hoquet en production : le défaut est
-  intermittent (1 sur ~8) et ne se commande pas. À observer au prochain run réel.
+- Le garde-fou n'a **toujours pas** été vu rattraper un vrai hoquet : actif sur les 5 drafts du
+  run réel du 2026-08-25, aucun `foreign_script`. Le défaut est intermittent (1 sur ~8) et ne se
+  commande pas — continuer à observer plutôt que conclure.
 - Le post corrompu déjà déposé dans le feed pendant le mini-test **n'est pas nettoyé par ce
   correctif** — il est en base côté Laravel. À traiter à la main sur `/admin/automation`.
 
-## Correctif 2 — déduplication par sujet (branche `fix/topic-dedup`, NON COMMITÉ)
+## Correctif 2 — déduplication par sujet (commité `f868f7a`)
 
 ### Ce que le mini-test réel a montré
 
@@ -500,7 +510,7 @@ fenêtre », c'est un sujet publié par NOUS un autre jour.
 401 tests verts (32 nouveaux dans `tests/topic.test.ts`, 8 côté scheduler), `tsc --noEmit`
 propre, `npm run topic:demo` : 5 scénarios sur 5 conformes.
 
-## Correctif 3 — périmètre mobile (branche `fix/scope-mobile`, NON COMMITÉ)
+## Correctif 3 — périmètre mobile (commité `f5509b7`)
 
 ### Ce que le mini-test réel a montré
 
@@ -572,6 +582,78 @@ Non touchés, alors qu'ils portent le vocabulaire : le chargeur « laptop + smar
 tablette », « téléphone portable de secours », l'enceinte « Bose **Portable** », la liseuse-
 tablette Boox.
 
+## Visuel Lot 1b — source en champ structuré (commité `5c85980`, PROUVÉ EN RÉEL le 2026-08-25)
+
+L'attribution ne voyage plus dans le corps du post : elle part en `source.{publisher,url}` et la
+plateforme la rend en lien cliquable « Source : Frandroid » sous le post. Deux changements
+**atomiques** de notre côté — envoyer le champ, et retirer la ligne du `body`. Le raisonnement
+complet est en `CLAUDE.md` D.21 ; ci-dessous, ce que la démo réelle a établi.
+
+### Le pré-requis D.21 n'était pas théorique — il a failli mordre
+
+`CLAUDE.md` D.21 annonce un piège que rien ne détecte à l'exécution : un Gateway sans la révision
+répond **201** en jetant `source`, et comme le corps ne porte plus l'attribution, le post paraît
+**sans aucune source** — sans erreur, sans journal. `/health` n'aide pas : `contract_version`
+vaut `v1` avant comme après.
+
+C'est exactement l'état dans lequel le Laravel se trouvait au moment du feu vert. Son HEAD
+(`932febe1`) implémentait une **rupture `/automation/v2`**, v1 gelée et `source` explicitement
+ignorée en v1 — alors que notre `.env` pointe sur `/automation/v1`. Les 5 dépôts seraient tous
+passés en 201, sans source. Le commit de suivi `190730b8` (« la source est une RÉVISION de la v1,
+pas un endpoint v2 ») a réaligné les deux côtés avant l'envoi.
+
+**Leçon de méthode, à garder :** le pré-requis se vérifie dans le dépôt Laravel (branche, HEAD,
+`routes/automation.php`, `migrate:status`), jamais sur la réponse HTTP ni sur une parole. Et la
+preuve d'un dépôt réussi se lit **en base**, pas dans le `201`.
+
+### La démo réelle
+
+| Étape | Résultat |
+|---|---|
+| `npm run demo` | `201` post_id=**42** → rejeu `200 duplicate:true` même post_id → `/health 200` |
+| `npm run pipeline -- --send` | collecte fraîche → 4 drafts → **4 × `201`** (post_id **43, 44, 45, 46**), tous `pending_review` |
+| Bilan envoi | 4 créés · 0 doublon · 0 refus · **0 erreur** · 0 non tenté |
+| Quota final | **5/5**, `remaining_today = 0` |
+
+Les deux moitiés atomiques, relues en base sur les 5 posts :
+
+```
+42   | La Plateforme du Portable  | url OK | body "Source :" ? non | http ? non
+43   | Les Numériques             | url OK | body "Source :" ? non | http ? non
+44   | Frandroid                  | url OK | body "Source :" ? non | http ? non
+45   | Les Numériques             | url OK | body "Source :" ? non | http ? non
+46   | Les Numériques             | url OK | body "Source :" ? non | http ? non
+```
+
+`source_publisher` / `source_url` **persistés** partout (donc pas de contenu repris sans source),
+et **aucun** corps ne porte « Source : » ni la moindre `http` (donc pas d'attribution en double).
+Le LLM n'a écrit ni URL ni nom de média — la règle n°4 du prompt tient, et D.9 avec elle.
+
+### Ce que ce run a montré d'autre, et qui ne relève pas du 1b
+
+1. **Deux posts hors périmètre éditorial.** post_id 44 = Steam Deck OLED (une console portable),
+   post_id 45 = un live Twitch (une émission, pas un produit). Le Correctif 3 ne vise que les
+   **PC portables** : ces deux familles passent. C'est une mesure, pas une intuition — matière à
+   un Correctif 4 dans la méthode D.20 (retirer le morceau qui désigne l'objet, puis regarder
+   s'il reste un téléphone). Ne pas l'écrire avant d'avoir compté sur la base, comme pour D.20.
+2. **Le garde-fou anti-copie n'est pas déterministe, et c'est attendu.** L'article « Android
+   Auto » a été rejeté `verbatim_copy` (14 mots ordinaires) au dry-run, puis accepté au run réel
+   sous le même seuil — `OLLAMA_TEMPERATURE = 0.4`, les tirages diffèrent. Son corps reste assez
+   extractif : rappel que `MAX_VERBATIM_RUN = 7` est calé sur **six** mesures, échantillon petit.
+3. **Le Correctif 1 (langue) n'a rien eu à rattraper.** 5 drafts, aucun `foreign_script`. Le
+   défaut est intermittent (1 sur ~8) et ne se commande pas — il reste à observer en réel.
+4. **La répartition a tenu** : `lpdp-premium` 2 · `lpdp-reparation` 1 · `lpdp-futur` 1, avec une
+   place non pourvue au dry-run laissée vide plutôt que reprise (D.14 appliqué, comme prévu).
+
+### Reste à faire sur ce lot
+
+- **Non poussé**, comme le reste de la chaîne.
+- **Ordre de déploiement** (contrat §8.4, D.21) : Laravel `feat/post-source` doit être en prod
+  **avant** que ce moteur n'y soit activé, et sa migration jouée à la main (`deploy_production`
+  ne les joue pas). Aucune vérification à l'exécution n'est possible — c'est l'ordre qui protège.
+- Les 5 posts de démo sont en `pending_review` : c'est sur `/admin/automation` que se vérifie le
+  rendu du lien « Source : … », qui est le but visible du lot.
+
 ## Décision d'architecture à respecter — Personas éditoriales (NE PAS implémenter maintenant)
 
 Un document dédié existe : `docs/lpdp-personas-virtuelles-animation-communaute.md`
@@ -633,6 +715,15 @@ d'ajouter la complexité des interactions.
   de 90 caractères. Le titre produit n'est pas contrôlé par `verbatim.ts` — limite
   assumée, à revoir si un titre recopié apparaît.
 
+- **Deux familles hors périmètre que le Correctif 3 ne couvre pas** — mesuré sur le run réel du
+  2026-08-25, deux posts sur quatre : une **console portable** (Steam Deck OLED, post_id 44) et
+  une **émission** (live Twitch des Nums, post_id 45). `scope.ts` ne vise que les PC portables, et
+  `domain_terms` les laisse passer : le Steam Deck partage tout le champ lexical du mobile (OLED,
+  reconditionné, portable), et le live Twitch NOMME de vrais téléphones (Pixel 11 Pro,
+  Fairphone 6+) — il en parle, mais ce n'est pas un produit, c'est un programme. Deux causes
+  différentes, donc peut-être deux règles. **Compter sur la base avant d'écrire quoi que ce soit**,
+  comme l'a fait D.20 : la règle qui a tenu était celle que la mesure désignait, pas celle qui
+  semblait évidente (la position du marqueur dans le titre a été réfutée dans les deux sens).
 - **Décalage horaire visible** : les posts s'affichent avec ~+6h (Asia/Dhaka en
   dur côté Laravel `config/app.php`). Contourné, pas corrigé à la source. Pas un
   bug du Content Engine. Observé en réel le 2026-08-18 : `posted_on = 18:47:49`
@@ -658,14 +749,15 @@ contrat + schéma + affichage (autant faire les migrations d'un coup) :
    LPDP (transparence dans le feed, pas seulement la bio du profil). Décidé au
    mini-lot personas (niveau minimal fait : nom + bio ; badge feed = Phase 10).
 
-2. **Source structurée cliquable (option B)** : afficher « Source : Frandroid »
-   cliquable au lieu de l'URL brute dans le body. Nécessite : amender le contrat
-   §8 (source en champs structurés, plus dans le body), migration Posts
-   (source_publisher + source_url), Gateway qui stocke, Vue qui affiche (lien
-   sécurisé : https:// validé, rel=noopener, jamais v-html). Le Content Engine a
-   DÉJÀ l'info (publisher + url du SourceItem, estampillée) — il suffit de la
-   mettre dans le payload structuré au lieu du body. PAS de raccourcisseur externe
-   (TinyURL/Bitly) : perte de transparence + dépendance fragile + tracking.
+2. ~~**Source structurée cliquable (option B)**~~ → **FAIT, sorti de la Phase 10.**
+   Traité en avance parce qu'il était bloquant juridiquement, pas cosmétique :
+   le corps ne portant plus l'attribution, tout dépôt sur un Gateway sans la
+   révision publiait du contenu repris **sans source**. Livré en Visuel Lot 1a
+   (Laravel : contrat §8, migration `source_publisher` + `source_url`, stockage,
+   lien `https://` validé + `rel=noopener`, jamais `v-html`) et Visuel Lot 1b
+   (ce dépôt, `5c85980`). Prouvé en réel le 2026-08-25 — voir la section dédiée
+   plus haut. Le refus du raccourcisseur externe (TinyURL/Bitly) tient toujours :
+   perte de transparence + dépendance fragile + tracking.
 
 3. **Images sur les posts** (nouveau, gros chantier — post-test) : casser la
    monotonie du feed texte-seul. NE PAS reprendre l'image de l'article source
