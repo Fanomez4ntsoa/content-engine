@@ -1,11 +1,10 @@
 {
-  "_comment": "Orchestration du pipeline éditorial (CE-Lot 4b). generation_cap double le daily_cap du Gateway pour ne pas générer ce qui serait refusé en 429. max_generation_attempts borne une exécution : ~50 % des drafts sont rejetés par le garde-fou anti-copie (CE-Lot 3), remplir 5 places demande donc ~10 tirages — 12 laisse de la marge sans laisser une panne systématique défiler toute la base. max_per_persona ordonne les essais pour qu'une journée ne soit pas signée d'une seule plume : 2 sur 5 places pour 3 personas donne 2/2/1. C'est une limite FERME : quand une persona n'a plus de candidat, sa place n'est reprise par personne et la journée compte un post de moins. generation_cap est un maximum, pas un objectif — une dérive de voix cumulative coûte plus cher que quelques posts en moins, et le volume a un filet (la validation humaine), la diversité n'en a aucun.",
+  "_comment": "Orchestration du pipeline éditorial (CE-Lot 4b). generation_cap double le daily_cap du Gateway pour ne pas générer ce qui serait refusé en 429. max_generation_attempts borne une exécution : ~50 % des drafts sont rejetés par le garde-fou anti-copie (CE-Lot 3), remplir 5 places demande donc ~10 tirages — 12 laisse de la marge sans laisser une panne systématique défiler toute la base. max_per_persona ordonne les essais pour qu'une journée ne soit pas signée d'une seule plume : 2 sur 5 places pour 3 personas donne 2/2/1. C'est une limite FERME : quand une persona n'a plus de candidat, sa place n'est reprise par personne et la journée compte un post de moins. generation_cap est un maximum, pas un objectif — une dérive de voix cumulative coûte plus cher que quelques posts en moins, et le volume a un filet (la validation humaine), la diversité n'en a aucun. attribution_format a été RETIRÉ au passage en contrat v2 : l'attribution ne se colle plus en fin de corps, elle voyage en champ structuré (source.publisher + source.url) et la plateforme la rend en lien cliquable sous le post. Le laisser ici ferait échouer le chargement (.strict()), volontairement : un format resté en configuration laisserait croire qu'une attribution est encore composée quelque part. source_license reste déclaratif — tracé côté serveur, jamais persisté.",
 
   "generation_cap": 5,
   "max_generation_attempts": 12,
   "max_per_persona": 2,
 
-  "attribution_format": "Source : {source_name} — {source_url}",
   "privacy": "public",
   "source_license": "quote"
 }

@@ -46,7 +46,7 @@ Reformuler n'est pas raccourcir : change l'ordre dans lequel les informations ar
 
 Aucune URL, aucun lien, aucun nom de domaine.
 
-N'attribue le contenu à personne : ni « selon le site… », ni « l'article de… », ni « comme le rapporte… », ni « Source : … ». Tu ne connais pas le nom du média d'origine, et aucun ne doit apparaître dans ta réponse. L'attribution de la source est ajoutée automatiquement, en dehors de toi ; l'écrire toi-même la ferait apparaître deux fois.
+N'attribue le contenu à personne : ni « selon le site… », ni « l'article de… », ni « comme le rapporte… », ni « Source : … ». Tu ne connais pas le nom du média d'origine, et aucun ne doit apparaître dans ta réponse. La source est affichée par la plateforme sous le post, en lien cliquable, depuis une information transmise séparément de ton texte ; l'écrire toi-même la ferait apparaître deux fois.
 
 ## Règle n°5 — aucune expérience personnelle
 

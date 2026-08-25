@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { runPipeline, type PipelineDeps } from '../src/pipeline/run.js';
 import { toPersonaProfile } from '../src/pipeline/profile.js';
-import { assemblePublication, attributionLine, composeBody, type Publication } from '../src/pipeline/publication.js';
+import { assemblePublication, composeBody, type Publication } from '../src/pipeline/publication.js';
 import { loadPipelineConfig, PipelineConfigSchema, type PipelineConfig } from '../src/pipeline/settings.js';
 import type { Persona } from '../src/editorial/persona.js';
 import type { ScoringConfig } from '../src/editorial/scoring.js';
@@ -32,7 +32,6 @@ const CONFIG: PipelineConfig = {
   generation_cap: 2,
   max_generation_attempts: 4,
   max_per_persona: 2,
-  attribution_format: 'Source : {source_name} — {source_url}',
   privacy: 'public',
   source_license: 'quote',
 };
@@ -169,18 +168,36 @@ describe('assemblage de la publication', () => {
     config: CONFIG,
   });
 
-  it("intègre l'attribution VISIBLE dans le corps (contrat §8)", () => {
-    expect(publication.body).toContain(`Source : Frandroid — ${source.url}`);
-    expect(publication.body.endsWith(attributionLine(source, CONFIG))).toBe(true);
+  /**
+   * BASCULE v2 : l'attribution a quitté le corps pour le champ structuré.
+   * Ces deux tests sont le pendant l'un de l'autre — ils doivent toujours se
+   * lire ensemble, parce que c'est leur SIMULTANÉITÉ qui est la garantie :
+   * l'un seul passerait aussi bien sur une source perdue que sur un doublon.
+   */
+  it("ne met plus AUCUNE attribution dans le corps (contrat §8.2)", () => {
+    expect(publication.body).not.toContain('Source :');
+    expect(publication.body).not.toContain(source.url);
+    expect(publication.body).not.toContain('Frandroid');
+  });
+
+  it("porte l'attribution en champ STRUCTURÉ, recopiée du SourceItem", () => {
+    expect(publication.payload.source).toEqual({
+      url: source.url,
+      publisher: source.source,
+      license: CONFIG.source_license,
+    });
+    // Recopie stricte : rien n'est reformulé, tronqué ni inventé.
+    expect(publication.payload.source?.publisher).toBe(source.source);
+    expect(publication.payload.source?.url).toBe(source.url);
   });
 
   it('publie sous le slug de la persona gagnante, pas celui du .env', () => {
     expect(publication.payload.agent_slug).toBe('premium');
   });
 
-  it('compose titre, corps, question et attribution', () => {
-    const body = composeBody(draftFor(source, 'premium'), source, CONFIG);
-    expect(body.split('\n\n')).toHaveLength(4);
+  it('compose titre, corps et question — trois blocs, plus quatre', () => {
+    const body = composeBody(draftFor(source, 'premium'));
+    expect(body.split('\n\n')).toHaveLength(3);
   });
 
   it('reste sous le plafond de corps du contrat', () => {
@@ -560,9 +577,16 @@ describe('config/pipeline.json — la vraie configuration', () => {
     expect(config.max_generation_attempts).toBeGreaterThan(config.generation_cap);
   });
 
-  it("refuse un format d'attribution qui perdrait la source (contrat §8)", () => {
-    expect(PipelineConfigSchema.safeParse({ ...config, attribution_format: 'Source : anonyme' }).success).toBe(false);
-    expect(PipelineConfigSchema.safeParse({ ...config, attribution_format: 'Source : {source_name}' }).success).toBe(false);
+  /**
+   * `attribution_format` a été retiré du schéma au passage en v2. `.strict()`
+   * doit le refuser BRUYAMMENT s'il reparaît en configuration : le laisser
+   * passer laisserait croire qu'une attribution est encore composée quelque
+   * part, alors que plus aucun code ne la lit.
+   */
+  it("refuse un attribution_format résiduel (retiré en v2)", () => {
+    expect(
+      PipelineConfigSchema.safeParse({ ...config, attribution_format: 'Source : {source_name} — {source_url}' }).success,
+    ).toBe(false);
   });
 
   it('refuse un budget de tentatives inférieur au plafond', () => {

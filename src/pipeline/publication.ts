@@ -18,7 +18,11 @@ export interface Publication {
   /** Score de pertinence qui a valu sa sélection à l'article. */
   score: number;
   draft: Draft;
-  /** Corps publié, attribution comprise. C'est ce que le lecteur verra. */
+  /**
+   * Corps publié. C'est ce que le lecteur verra — SANS l'attribution, qui
+   * voyage désormais en champ structuré (`input.source`) et que la plateforme
+   * rend en lien cliquable sous le post.
+   */
   body: string;
   /** Entrée telle qu'elle sera passée à `depositPost()` au CE-Lot 4c. */
   input: PostInput;
@@ -35,31 +39,36 @@ export interface Publication {
 }
 
 /**
- * Ligne d'attribution visible, exigée par le contrat §8.
+ * Compose le corps publié : titre, texte, question. RIEN D'AUTRE.
  *
- * « Le Content Engine est responsable d'intégrer toute mention de source
- * lisible directement dans `body` » — ni dans `source`, ni dans `meta`, qui ne
- * sont que journalisés côté serveur. C'est le texte du post qui compte.
+ * ─── Ce que la révision §8 change ───────────────────────────────────────
+ * Jusqu'ici, une quatrième ligne « Source : Frandroid — https://… » était
+ * collée ici même, parce que le contrat faisait porter l'attribution visible
+ * sur le `body`. Elle est RETIRÉE : l'attribution voyage désormais en champ
+ * structuré (`source.publisher` + `source.url`) et la plateforme la rend en
+ * lien cliquable sous le post. L'endpoint, lui, ne change pas.
  *
- * Le modèle, lui, a l'interdiction d'écrire la moindre attribution (règle n°4
- * du prompt) et ne connaît même pas le nom du média (CLAUDE.md D.9) : la
- * mention est composée ICI, mécaniquement, à partir de faits de la collecte.
+ * ⚠️ Ce retrait et l'envoi du champ structuré sont ATOMIQUES — ils doivent
+ * rester dans le même changement :
+ *  - retirer d'ici sans envoyer `source` → contenu repris SANS source ;
+ *  - envoyer `source` sans retirer d'ici → attribution affichée DEUX FOIS.
+ * Ne pas « réintroduire l'attribution au cas où » : ce serait le doublon.
+ *
+ * Et un pré-requis que rien ici ne peut vérifier : le Gateway doit déjà avoir
+ * la révision. Sinon il répond 201 en jetant `source`, et le post paraît sans
+ * aucune attribution. Voir CLAUDE.md D.21 — Laravel se déploie d'abord.
+ *
+ * La question reste SÉPARÉE du corps parce que le prompt interdit au modèle de
+ * la fondre dedans — c'est ce qui amorce la discussion, elle doit se lire d'un
+ * coup d'œil en fin de post.
+ *
+ * Le modèle, lui, garde l'interdiction d'écrire la moindre attribution (règle
+ * n°4 du prompt) et ne connaît toujours pas le nom du média (CLAUDE.md D.9).
+ * L'interdiction vaut plus que jamais : ce qu'il écrirait ferait doublon avec
+ * le lien rendu par la plateforme.
  */
-export function attributionLine(item: SourceItem, config: PipelineConfig): string {
-  return config.attribution_format
-    .replaceAll('{source_name}', item.source)
-    .replaceAll('{source_url}', item.url);
-}
-
-/**
- * Compose le corps publié : titre, texte, question, attribution.
- *
- * La question est publiée SÉPARÉE du corps parce que le prompt interdit au
- * modèle de la fondre dedans — c'est ce qui amorce la discussion, elle doit se
- * lire d'un coup d'œil en fin de post.
- */
-export function composeBody(draft: Draft, item: SourceItem, config: PipelineConfig): string {
-  return [draft.title, draft.body, draft.question, attributionLine(item, config)].join('\n\n');
+export function composeBody(draft: Draft): string {
+  return [draft.title, draft.body, draft.question].join('\n\n');
 }
 
 export interface PublicationInput {
@@ -72,7 +81,7 @@ export interface PublicationInput {
 
 /** Assemble la publication. Aucun appel réseau, aucune écriture. */
 export function assemblePublication({ item, persona, score, draft, config }: PublicationInput): Publication {
-  const body = composeBody(draft, item, config);
+  const body = composeBody(draft);
 
   const input: PostInput = {
     // L'agent est celui de la persona GAGNANTE, pas celui du `.env` : c'est sous
@@ -80,6 +89,10 @@ export function assemblePublication({ item, persona, score, draft, config }: Pub
     agent_slug: persona.slug,
     body,
     privacy: config.privacy,
+    // Attribution structurée (contrat §8.2) — la SEULE porteuse de la source
+    // depuis la v2. `publisher` et `url` viennent tels quels du SourceItem
+    // collecté : ce sont des faits de la collecte, jamais une production du
+    // modèle, qui n'a même pas connaissance du nom du média (CLAUDE.md D.9).
     source: {
       url: item.url,
       publisher: item.source,

@@ -40,21 +40,19 @@ export const PipelineConfigSchema = z
      * Le mettre à `generation_cap` ou au-delà revient à le désactiver.
      */
     max_per_persona: z.number().int().positive(),
-    /**
-     * Ligne d'attribution ajoutée au corps publié (contrat §8).
+    /*
+     * `attribution_format` a été RETIRÉ au passage en contrat v2.
      *
-     * En configuration parce que c'est du texte publié, pas de la logique. Les
-     * deux variables sont OBLIGATOIRES : l'attribution visible est notre
-     * responsabilité, un format qui les perdrait publierait un contenu repris
-     * sans source.
+     * Il composait la ligne « Source : {source_name} — {source_url} » collée en
+     * fin de corps, du temps où le contrat v1 faisait porter l'attribution
+     * visible sur le `body` (§8.1). Depuis la v2, l'attribution voyage en champ
+     * structuré et la plateforme la rend elle-même en lien cliquable : ce
+     * format n'a plus rien à formater.
+     *
+     * `.strict()` ci-dessous fait échouer bruyamment un `config/pipeline.json`
+     * qui l'aurait gardé — c'est voulu : un format resté en configuration
+     * laisserait croire qu'une attribution est encore composée quelque part.
      */
-    attribution_format: z
-      .string()
-      .min(1)
-      .refine((f) => f.includes('{source_name}') && f.includes('{source_url}'), {
-        message:
-          "attribution_format doit contenir {source_name} ET {source_url} — l'attribution visible est exigée par le contrat §8.",
-      }),
     privacy: z.enum(['public', 'friends', 'private']),
     /** `source.license` du contrat : déclaratif, tracé côté serveur. */
     source_license: z.string().min(1),

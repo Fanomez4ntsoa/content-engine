@@ -317,7 +317,6 @@ const CONFIG: PipelineConfig = {
   generation_cap: 5,
   max_generation_attempts: 12,
   max_per_persona: 5,
-  attribution_format: 'Source : {source_name} — {source_url}',
   privacy: 'public',
   source_license: 'quote',
 };

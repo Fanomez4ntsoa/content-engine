@@ -13,7 +13,7 @@
 
 1. **Ne pas supposer en silence.** Consigne ambiguë → nommer ce qui est flou et demander. Ne jamais choisir une interprétation sans le dire.
 2. **Code minimal.** Pas d'abstraction spéculative pour des besoins futurs (collecteurs, pipeline, files d'attente) tant que le lot ne les demande pas. Ce dépôt est jeune : chaque fichier doit se justifier aujourd'hui.
-3. **Le contrat prévaut sur la consigne.** En cas d'écart entre une demande et `docs/CONTRACT.md`, signaler l'écart avant d'implémenter. Le contrat est la source de vérité de l'interface, il est figé en v1.
+3. **Le contrat prévaut sur la consigne.** En cas d'écart entre une demande et `docs/CONTRACT.md`, signaler l'écart avant d'implémenter. Le contrat est la source de vérité de l'interface, il est figé en v1. L'attribution de source (§8) en est une **révision rétro-compatible**, pas une nouvelle version : même endpoint.
 4. **Le réel prévaut sur le contrat.** Si le code du Gateway contredit sa propre doc, croire le code, et le dire.
 5. **Rien de destructif sans accord.** Écriture en base Laravel, suppression de posts, bascule du kill switch : demander d'abord.
 
@@ -68,7 +68,7 @@ src/
     scope.ts            Correctif 3 — périmètre : écarte les ordinateurs portables
   score.ts              CE-Lot 4a — tri réel des articles collectés
   pipeline/             CE-Lot 4b — assemblage
-    settings.ts         plafond, budget de tentatives, format d'attribution
+    settings.ts         plafond, budget de tentatives, licence déclarée
     profile.ts          Persona (4a) → PersonaProfile (Lot 3) — le point de jointure
     publication.ts      draft → corps publié + payload + clé d'idempotence
     run.ts              collecte → scoring → sélection → génération → assemblage
@@ -89,7 +89,7 @@ prompts/draft-fr.md     le template de génération (voir D.7)
 config/feeds.json       la liste des flux
 config/personas.json    les personas éditoriales
 config/scoring.json     poids, fraîcheur, seuil, vocabulaire du domaine, marqueurs hors périmètre
-config/pipeline.json    plafond de génération, budget de tentatives, attribution
+config/pipeline.json    plafond de génération, budget de tentatives, licence déclarée
 config/scheduler.json   cadence de veille, seuil de rattrapage, plafond quotidien
 config/topics.json      seuil de recouvrement et mots vides de la dédup par sujet
 tests/                  vitest, aucun réseau ni LLM requis
@@ -161,8 +161,9 @@ toute la journée. Et `npm run schedule:demo` ne contacte rien du tout : horloge
 
 Les flux FR servent l'article ENTIER dans `content:encoded`. On ne conserve que la
 description, tronquée à 500 caractères. Ne pas « enrichir » l'extrait en allant chercher la
-page : le lot interdit tout scraping, et le contrat §8 fait porter l'attribution de source
-sur le `body` publié, pas sur une copie stockée.
+page : le lot interdit tout scraping. (Le contrat §8 faisait alors porter l'attribution sur le
+`body` publié ; depuis sa révision elle voyage en champ structuré — voir D.21. L'interdiction
+de scraper, elle, est inchangée.)
 
 ### 6. La déduplication porte sur l'URL, pas sur le texte
 
@@ -202,7 +203,9 @@ Le prompt a porté « ni *selon {source_name}*, ni *d'après {source_name}* ». 
 a écrit « L'article de Frandroid examine… ». Le nom du média a donc été **retiré du prompt** — il
 n'y figure plus du tout, et un test le verrouille. Ce qu'un modèle n'a jamais lu, il ne peut pas
 l'écrire. Ne pas le réintroduire « pour donner du contexte » : il n'en a aucun usage légitime,
-l'attribution du contrat §8 étant composée mécaniquement depuis `source_name` et `source_url`.
+l'attribution du contrat §8 n'étant jamais issue du modèle. (Depuis la révision §8 elle n'est
+même plus composée : `source.publisher` et `source.url` partent tels quels du `SourceItem` —
+voir D.21.)
 
 ### 10. Le kill switch est un fail-safe, pas une panne
 
@@ -498,6 +501,46 @@ ordinateur coûte un post que la validation humaine recale. L'ancre est donc vol
 facile à déclencher — un portable qui parle aussi de 5G passe. Mesure de contrôle sur les
 311 articles de la base : la règle en désigne **6**, tous des ordinateurs, aucun faux positif.
 
+### 21. L'attribution de source : deux changements atomiques, et un pré-requis muet
+
+Depuis le Visuel Lot 1b, l'attribution ne voyage plus dans le corps du post : elle part en
+champ structuré (`source.publisher` + `source.url`) et la plateforme la rend en lien cliquable
+« Source : Frandroid » sous le post.
+
+**L'endpoint ne change pas.** `source` était déjà au contrat §4.1, déjà optionnel, déjà envoyé
+depuis le CE-Lot 4b. Côté Gateway, seul son TRAITEMENT change — validé et persisté au lieu
+d'être journalisé. C'est une révision rétro-compatible, pas une version : le contrat n'a aucun
+mécanisme pour signaler une version (ni en-tête, ni champ), seul le préfixe d'URL en tient
+lieu, et le changer pour un champ préexistant ne ferait que faire diverger deux configurations.
+
+Deux changements de notre côté, **atomiques** :
+
+1. `source.{publisher,url}` est envoyé dans le payload (inchangé depuis le CE-Lot 4b) ;
+2. `composeBody()` ne colle plus la ligne « Source : … — url » en fin de corps.
+
+| Ce qui manque | Conséquence |
+|---|---|
+| 2 sans 1 | Contenu repris **sans aucune source** — le pire, juridiquement |
+| 1 sans 2 | Attribution affichée **deux fois** : le texte du corps + le lien |
+
+**⚠️ Et un troisième piège, que rien ne peut détecter à l'exécution.** Déposer sur un Gateway
+qui n'a pas encore la révision : il répond **201** et jette `source`. Comme le corps ne porte
+plus l'attribution, le post paraît sans la moindre source — sans erreur, sans journal, sans
+rien. Et `/health` ne sert à rien ici : `contract_version` vaut `v1` avant comme après la
+révision, les deux serveurs sont **indiscernables par l'API**.
+
+C'est le prix d'une révision rétro-compatible, et il se paie à l'ORDRE DE DÉPLOIEMENT :
+**Laravel d'abord, ce moteur ensuite** (contrat §8.4). Ne pas chercher à automatiser cette
+vérification par un appel à `/health` — il n'y a rien à y lire.
+
+Corollaire pour le prompt : la règle n°4 (« n'écris ni lien ni attribution ») vaut **plus**
+qu'avant, pas moins. Ce que le modèle écrirait ferait désormais doublon avec un lien rendu par
+la plateforme, pas avec une ligne de texte. Ne pas la relâcher.
+
+Et ne pas réintroduire `attribution_format` en configuration : `.strict()` sur
+`PipelineConfigSchema` le refuse volontairement. Un format resté en place laisserait croire
+qu'une attribution est encore composée quelque part, alors que plus aucun code ne la lit.
+
 ---
 
 ## E. Commandes
@@ -571,7 +614,7 @@ Une copie périmée est un piège actif : la version `fd759742` affirmait que `p
 en UTC, ce que la démo du 2026-08-18 a démenti (voir D.1). Re-copier après chaque évolution du
 contrat, ne pas se fier à une copie de mémoire.
 
-Le contrat est **figé en v1**. Toute rupture donnera un `/automation/v2` sans toucher à celui-ci.
+Le contrat est **figé en v1**. Toute rupture donnera un `/automation/v2` sans toucher à celui-ci. L'attribution de source (§8) est une **révision** de la v1, pas une rupture : même endpoint, champ préexistant, seul son traitement change (voir D.21).
 
 ---
 
@@ -579,6 +622,9 @@ Le contrat est **figé en v1**. Toute rupture donnera un `/automation/v2` sans t
 
 Le Content Engine ne peut rien prouver seul. Avant `npm run demo` :
 
+0. Laravel à jour du **Visuel Lot 1a** (branche `feat/post-source`) et sa migration jouée
+   (`php artisan migrate`). ⚠️ Rien ne le vérifie à l'exécution : un Gateway antérieur
+   répond 201 en jetant `source` (voir D.21). C'est un pré-requis à contrôler à la main.
 1. `php artisan serve` lancé (le Gateway répond sur `:8000`).
 2. `AUTOMATION_SECRET` identique des deux côtés.
 3. `lpdp-actu` whitelisté dans `config/automation.php` (pointe vers `user_id 56` en local).

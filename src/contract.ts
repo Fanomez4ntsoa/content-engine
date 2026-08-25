@@ -4,15 +4,49 @@ import { z } from 'zod';
  * Contrat de l'Automation Gateway — version 1 (texte seul).
  * Source de vérité de l'interface entre le Content Engine et Laravel.
  * Toute divergence ici se paie en 401/422 côté Gateway.
+ *
+ * RÉVISION du 2026-08-25 (contrat §8) : `source.{publisher,url}` est désormais
+ * validé, persisté et affiché en lien cliquable sous le post, là où il n'était
+ * que journalisé. Ajout rétro-compatible — le champ existait déjà, il reste
+ * optionnel — donc **même endpoint `/automation/v1`** : le contrat n'a aucun
+ * mécanisme pour signaler une version (ni en-tête, ni champ), seul le préfixe
+ * d'URL en tient lieu, et le changer pour un champ préexistant ne servirait
+ * qu'à faire diverger deux configurations.
+ *
+ * ⚠️ Corollaire (contrat §8.4) : `contract_version` vaut `v1` avant comme après
+ * cette révision. Un Gateway qui persiste la source et un Gateway antérieur qui
+ * l'ignore sont donc INDISCERNABLES par l'API. Comme le corps ne porte plus
+ * l'attribution, déposer sur un Gateway antérieur publierait un contenu sans
+ * aucune source, sans le moindre signal. C'est l'ORDRE DE DÉPLOIEMENT qui
+ * protège — Laravel d'abord — et lui seul.
  */
-
 /** ISO 8601 avec offset explicite obligatoire (`+02:00`, `-05:00` ou `Z`). */
 const ISO_WITH_OFFSET = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 
+/**
+ * Attribution de source (contrat §8.2).
+ *
+ * Les bornes reprennent CELLES DU GATEWAY v2, pour échouer ici — localement,
+ * avec un message lisible — plutôt qu'en 422 après un aller-retour réseau et
+ * une génération LLM déjà payée :
+ *  - `url` en `https` STRICT. `http://` est refusé côté Gateway depuis la
+ *    révision §8, et `z.string().url()` seul l'accepterait, tout comme
+ *    `javascript:` ou `data:`.
+ *  - `publisher` borné à 100 caractères, la taille de la colonne.
+ *
+ * `publisher` et `url` sont solidaires par construction : tous deux requis dans
+ * l'objet, donc un `source` partiel ne se compose même pas.
+ */
 export const SourceSchema = z
   .object({
-    url: z.string().url(),
-    publisher: z.string().min(1),
+    url: z
+      .string()
+      .url()
+      .refine((u) => u.startsWith('https://'), {
+        message: "source.url doit être une URL https:// — le Gateway v2 refuse tout autre schéma (contrat §8.2).",
+      })
+      .refine((u) => u.length <= 2048, { message: 'source.url dépasse 2048 caractères.' }),
+    publisher: z.string().min(1).max(100),
     license: z.string().min(1),
   })
   .strict();
@@ -109,6 +143,10 @@ export const HealthResponseSchema = z
     count_today: z.number(),
     remaining_today: z.number(),
     server_time_utc: z.string(),
+    /**
+     * ⚠️ Vaut `v1` avant comme après la révision §8 : ce champ ne dit PAS si le
+     * serveur persiste la source. Voir l'en-tête de ce fichier.
+     */
     contract_version: z.union([z.string(), z.number()]),
   })
   .passthrough();
