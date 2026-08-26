@@ -11,12 +11,14 @@ const VALID: Persona = {
   tone: 'un ton',
   preferred_format: 'une forme',
   interests: [{ term: 'smartphone', weight: 1 }],
+  image_keywords: ['flagship smartphone'],
   frequency: null,
   allowed_groups: [],
   behavior: null,
 };
 
 const HOUSE_RULES = ['Phrases courtes.'];
+const FALLBACK = ['smartphone'];
 
 function writeConfig(payload: unknown): string {
   const dir = mkdtempSync(join(tmpdir(), 'personas-'));
@@ -63,17 +65,17 @@ describe('PersonaSchema', () => {
 
 describe('loadPersonas', () => {
   it('charge une configuration valide', () => {
-    const path = writeConfig({ house_style_rules: HOUSE_RULES, personas: [VALID] });
+    const path = writeConfig({ house_style_rules: HOUSE_RULES, image_fallback_keywords: FALLBACK, personas: [VALID] });
     expect(loadPersonas(path)).toEqual([VALID]);
   });
 
   it('refuse deux personas de même slug', () => {
-    const path = writeConfig({ house_style_rules: HOUSE_RULES, personas: [VALID, { ...VALID, display_name: 'Autre' }] });
+    const path = writeConfig({ house_style_rules: HOUSE_RULES, image_fallback_keywords: FALLBACK, personas: [VALID, { ...VALID, display_name: 'Autre' }] });
     expect(() => loadPersonas(path)).toThrow(/même slug/);
   });
 
   it('refuse un fichier sans règles de style communes : elles finissent dans le prompt', () => {
-    const path = writeConfig({ personas: [VALID] });
+    const path = writeConfig({ image_fallback_keywords: FALLBACK, personas: [VALID] });
     expect(() => loadPersonas(path)).toThrow(/invalide/);
   });
 

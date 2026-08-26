@@ -75,6 +75,9 @@ src/
   pipeline.ts           CE-Lot 4b/4c — chaîne complète (dry-run par défaut, --send pour envoyer)
   delivery/             CE-Lot 4c — envoi
     deposit.ts          Publication → depositPost(), dispositions et arrêts
+  illustration/         Visuel 3b — image d'illustration
+    pexels.ts           client Pexels (fetch natif) — cherche, ne décide de rien
+    illustrate.ts       mots-clés de la persona, puis repli générique
   scheduler/            CE-Lot 5 — couche temporelle
     settings.ts         config/scheduler.json : veille, seuil de rattrapage, plafond du jour
     state.ts            état persistant (dernier cycle + compteur du jour), écriture atomique
@@ -92,6 +95,7 @@ config/scoring.json     poids, fraîcheur, seuil, vocabulaire du domaine, marque
 config/pipeline.json    plafond de génération, budget de tentatives, licence déclarée
 config/scheduler.json   cadence de veille, seuil de rattrapage, plafond quotidien
 config/topics.json      seuil de recouvrement et mots vides de la dédup par sujet
+                        (les mots-clés d'image vivent dans config/personas.json)
 tests/                  vitest, aucun réseau ni LLM requis
 docs/CONTRACT.md        copie du contrat v1 (voir G)
 SESSION.md              état vivant du projet
@@ -108,7 +112,7 @@ SESSION.md              état vivant du projet
 4. **`Idempotency-Key` stable par contenu**, jamais aléatoire par tentative. UUID v5 dérivé du `rawBody`. Un retry après timeout réseau doit porter la même clé, sinon il crée un doublon.
 5. **Aucun secret dans le dépôt.** `AUTOMATION_SECRET` vit dans `.env` (gitignoré). Jamais dans le code, jamais dans un payload, jamais dans un log, jamais dans un message de commit.
 6. **`fetch` ne lève rien sur 4xx/5xx.** Toujours inspecter `response.status` explicitement. Un `429` ou un `503` n'est jamais un succès.
-7. **`media` est interdit en v1.** Refusé localement avant tout appel réseau — le Gateway répondrait 422. Ne pas le dégrader en omission silencieuse : un média écarté sans bruit laisse croire qu'il a été publié.
+7. **`media` est interdit.** Refusé localement avant tout appel réseau — le Gateway répondrait 422. Ne pas le dégrader en omission silencieuse : un média écarté sans bruit laisse croire qu'il a été publié. ⚠️ `image` (§8bis) ne le rouvre PAS et n'est pas son synonyme : voir D.22.
 8. **`scheduled_at` exige un offset explicite** (`+02:00` ou `Z`). Voir D.1.
 9. **Tests avant démo.** Les tests unitaires mockent `fetch` et ne touchent pas au réseau. Le vrai Gateway n'est exercé que par `npm run demo`.
 
@@ -541,6 +545,74 @@ Et ne pas réintroduire `attribution_format` en configuration : `.strict()` sur
 `PipelineConfigSchema` le refuse volontairement. Un format resté en place laisserait croire
 qu'une attribution est encore composée quelque part, alors que plus aucun code ne la lit.
 
+
+### 22. L'illustration : `image` n'est pas `media`, et un `201` ne prouve rien
+
+Depuis le Visuel Lot 3b, chaque post retenu part avec une illustration optionnelle —
+`image.{url,photographer}` — que le Gateway TÉLÉCHARGE, ré-héberge sur son propre stockage et
+affiche créditée « Photo : X / Pexels ». L'URL Pexels n'est jamais servie au public.
+
+**1. `image` ne rouvre pas `media`, et confondre les deux serait grave.** `media` reste
+interdit (contrat §10), et ce n'est pas une subtilité de nommage : les deux champs répondent
+à deux risques distincts. `media` était la porte des images de PRESSE — reproduire
+l'illustration d'un éditeur dont on cite l'article, c'est-à-dire de la contrefaçon, et c'est
+ce risque-là qui l'a fait fermer. `image` n'admet qu'une banque libre de droits, liste blanche
+serveur à l'appui, et impose l'attribution. Les fusionner rouvrirait `media` en douce, sans
+que personne ait décidé d'assumer ce qu'il coûtait.
+
+**Corollaire, et c'est la règle absolue du lot : JAMAIS l'image de l'article source.** Le
+`SourceItem` n'en porte d'ailleurs aucune, et il ne faut pas l'y ajouter — l'URL envoyée sort
+toujours d'une recherche par mots-clés génériques. `ImageSchema` l'exige sur
+`images.pexels.com`, hôte comparé À L'IDENTIQUE (`new URL().hostname`, jamais un `startsWith`
+ni un suffixe `*.pexels.com` : `https://images.pexels.com@evil.tld` a pour hôte réel
+`evil.tld`).
+
+**2. Un `201` NE PROUVE PAS que l'image a été retenue.** Le Gateway crée le post même quand le
+téléchargement échoue — CDN muet, hôte refusé, taille dépassée, contenu invalide — et la
+réponse ne porte volontairement aucun champ d'image (contrat §8bis.3). Ne pas chercher à
+« vérifier » l'image dans la réponse : il n'y a rien à y lire, exactement comme `/health` ne
+dit rien de la révision (D.21). Ce qui fait foi, c'est `automation.image.stored` /
+`automation.image.rejected` dans les journaux Laravel, et l'écran de validation humaine.
+
+**3. Rien n'est jamais bloqué faute de photo.** Panne réseau, quota épuisé, clé absente, zéro
+résultat : le payload part sans `image`, et il est valide. Le client Pexels LÈVE (il n'a pas à
+savoir que l'illustration est facultative), `findIllustration()` transforme, et le pipeline
+assemble sans image. Ne pas inverser cet arbitrage : perdre une publication éditoriale parce
+qu'une banque d'images a hoqueté serait un mauvais échange — le texte est le contenu, l'image
+un ornement.
+
+**4. Les mots-clés d'image sont en ANGLAIS, et c'est une mesure.** Comparé sur l'API réelle le
+2026-08-26 : « smartphone repair » → 8000 résultats, les 8 premiers sur des téléphones ;
+« réparation téléphone » → 1507 résultats, et un panorama des toits de Nice en tête. Pexels
+indexe ses légendes en anglais ; une requête française passe par une traduction approximative
+et un fonds cinq fois plus petit. Le contenu du post reste évidemment en français.
+
+Et — même leçon qu'en D.11 et D.20 — **chaque mot-clé doit nommer l'objet.** Mesuré le même
+jour : « repair shop » seul rend un GARAGE AUTOMOBILE, « technology » seul des tablettes. Ce
+n'est pas le thème qui ancre la recherche, c'est le mot « smartphone » ou « phone ».
+
+**5. `image_keywords` et `interests` ne se confondent jamais.** C'est D.13 appliqué dans
+l'autre sens : `interests` sert à MESURER (« reparabilite », « ecran casse » — normalisés,
+sans accents, parfois tronqués) et ne décrit aucune photo ; `image_keywords` sert à CHERCHER
+une image et n'est pas un sujet de rédaction. `toPersonaProfile()` ne transmet ni l'un ni
+l'autre au modèle, et un test le verrouille.
+
+**6. La photo est choisie D'APRÈS L'ARTICLE, jamais tirée au sort.** Sans variation, les cinq
+posts d'une journée porteraient la même image par persona : on aurait cassé la monotonie du
+texte pour installer celle de l'image. Avec un tirage aléatoire, rejouer une exécution sur le
+même article changerait de photo pour rien. Ce n'est pas ce qui fait tenir la clé
+d'idempotence — le draft varie déjà à température 0,4 — mais une seconde source de variation
+gratuite n'apporterait rien.
+
+**7. La recherche vient APRÈS la génération.** Un draft sur deux se fait rejeter (reprise
+littérale, écriture non latine) : chercher la photo d'abord dépenserait du quota Pexels pour un
+texte qui ne partira pas. Même raisonnement qu'en D.16 pour le GPU, à l'échelle près.
+
+Enfin, **le même pré-requis muet qu'en D.21, en moins grave.** `contract_version` vaut `v1`
+avant comme après §8bis : un Gateway antérieur jette `image` et répond 201. Le post paraît sans
+illustration, sans erreur, sans journal. C'est bénin — aucun contenu n'est perdu, contrairement
+à la source — mais cela se paie au même endroit : **Laravel d'abord, ce moteur ensuite.**
+
 ---
 
 ## E. Commandes
@@ -568,7 +640,8 @@ npm run scope:demo     # Correctif 3 : le périmètre, cas réels + repassage de
 `npm run score` accepte `-- 20` (les 20 plus récents) et `-- --details` (le détail des termes
 trouvés). Il ne lit que la base et les deux fichiers de configuration, n'écrit rien.
 
-`npm run pipeline` accepte `-- --no-collect` (partir du stock en base, aucun réseau) et
+`npm run pipeline` cherche une illustration Pexels pour chaque draft retenu si `PEXELS_API_KEY`
+est renseignée, et l'annonce sinon. Il accepte `-- --no-collect` (partir du stock en base, aucun réseau) et
 `-- --json` (afficher le payload assemblé). Il collecte par défaut : sans cela, il trierait un
 stock que la fraîcheur a déjà condamné. `-- --send` déclenche l'envoi réel (CE-Lot 4c).
 
@@ -592,16 +665,21 @@ Voir `.env.example`. `.env` est gitignoré.
 | `OLLAMA_TIMEOUT_MS` | Optionnel, défaut `120000`. Large et assumé : ~10-25 s par draft sur GTX 1080 Ti, plus le chargement du modèle en VRAM au tout premier appel |
 | `OLLAMA_NUM_CTX` | Optionnel, défaut `4096`. Pèse directement sur la VRAM |
 | `OLLAMA_TEMPERATURE` | Optionnel, défaut `0.4`. **Pas 0** : à 0 le modèle est déterministe, et la retentative unique du générateur rendrait mot pour mot la même sortie invalide |
+| `PEXELS_API_KEY` | **Optionnelle** — sans elle, les posts partent sans illustration (contrat §8bis.3), et le pipeline l'annonce au démarrage. Seul chargeur du dépôt qui rende `null` plutôt que de lever |
+| `PEXELS_URL` | Optionnel, défaut `https://api.pexels.com` |
+| `PEXELS_TIMEOUT_MS` | Optionnel, défaut `8000`. Court et assumé, à l'inverse d'Ollama : une photo est un ornement, pas une raison de faire attendre le pipeline |
+| `PEXELS_PER_PAGE` | Optionnel, défaut `15`. Photos parmi lesquelles une seule est retenue |
 
-Les variables `OLLAMA_*` et les variables du Gateway sont **indépendantes** : `loadOllamaConfig()`
-n'exige aucun secret HMAC, parce que la génération ne contacte pas le Gateway.
+Les variables `OLLAMA_*`, `PEXELS_*` et celles du Gateway sont **indépendantes** :
+`loadOllamaConfig()` n'exige aucun secret HMAC, parce que la génération ne contacte pas le
+Gateway, et `loadPexelsConfig()` n'exige rien du tout.
 
 ---
 
 ## G. Le contrat et sa copie
 
 `docs/CONTRACT.md` est une **copie byte-identique** de `docs/automation-api-contract.md` du projet
-Laravel, au commit `77ecf8fe` (blob `3e26c755`). Ce dépôt étant indépendant, il embarque sa source
+Laravel, au commit `3a4c53a4` (blob `89db0dfe`). Ce dépôt étant indépendant, il embarque sa source
 de vérité d'interface plutôt que de dépendre d'un chemin local.
 
 **Ne pas l'éditer ici.** Toute évolution part du projet Laravel, puis se re-copie. Vérifier une dérive :
@@ -614,7 +692,7 @@ Une copie périmée est un piège actif : la version `fd759742` affirmait que `p
 en UTC, ce que la démo du 2026-08-18 a démenti (voir D.1). Re-copier après chaque évolution du
 contrat, ne pas se fier à une copie de mémoire.
 
-Le contrat est **figé en v1**. Toute rupture donnera un `/automation/v2` sans toucher à celui-ci. L'attribution de source (§8) est une **révision** de la v1, pas une rupture : même endpoint, champ préexistant, seul son traitement change (voir D.21).
+Le contrat est **figé en v1**. Toute rupture donnera un `/automation/v2` sans toucher à celui-ci. L'attribution de source (§8) et l'illustration (§8bis) sont des **révisions** de la v1, pas des ruptures : même endpoint, `contract_version` inchangé (voir D.21 et D.22).
 
 ---
 
@@ -625,6 +703,10 @@ Le Content Engine ne peut rien prouver seul. Avant `npm run demo` :
 0. Laravel à jour du **Visuel Lot 1a** (branche `feat/post-source`) et sa migration jouée
    (`php artisan migrate`). ⚠️ Rien ne le vérifie à l'exécution : un Gateway antérieur
    répond 201 en jetant `source` (voir D.21). C'est un pré-requis à contrôler à la main.
+0 bis. Pour une démo AVEC illustration : Laravel à jour du **Visuel Lot 3a**
+   (branche `feat/post-image`), sa migration jouée, et un stockage média fonctionnel en
+   local. Même angle mort qu'au point 0 (voir D.22), conséquence moindre : sans la
+   révision, le post paraît simplement sans photo.
 1. `php artisan serve` lancé (le Gateway répond sur `:8000`).
 2. `AUTOMATION_SECRET` identique des deux côtés.
 3. `lpdp-actu` whitelisté dans `config/automation.php` (pointe vers `user_id 56` en local).

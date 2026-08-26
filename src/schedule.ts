@@ -12,7 +12,7 @@
  * Ce process se lance À LA MAIN le matin et reste au premier plan dans un
  * terminal. Voir `scheduler/loop.ts` pour le pourquoi du modèle temporel.
  */
-import { loadConfig, loadDotEnv, loadOllamaConfig } from './config.js';
+import { loadConfig, loadDotEnv, loadOllamaConfig, loadPexelsConfig } from './config.js';
 import { GatewayClient } from './gateway-client.js';
 import { loadPersonasFile } from './editorial/persona.js';
 import { loadScoringConfig } from './editorial/scoring.js';
@@ -23,6 +23,8 @@ import { DEFAULT_DB_PATH, SourceStore } from './sources/store.js';
 import { generateDraft } from './generation/generator.js';
 import { loadPromptTemplate } from './generation/prompt.js';
 import { OllamaClient } from './generation/ollama-client.js';
+import { PexelsClient } from './illustration/pexels.js';
+import { findIllustration } from './illustration/illustrate.js';
 import { loadPipelineConfig } from './pipeline/settings.js';
 import { runPipeline } from './pipeline/run.js';
 import { deliverPublications } from './delivery/deposit.js';
@@ -146,16 +148,26 @@ async function main(): Promise<number> {
   const ollamaConfig = loadOllamaConfig();
   const client = new OllamaClient(ollamaConfig);
   const gateway = new GatewayClient(loadConfig());
-  const { personas, houseStyleRules } = loadPersonasFile();
+  const { personas, houseStyleRules, imageFallbackKeywords } = loadPersonasFile();
   const scoring = loadScoringConfig();
   const topics = loadTopicConfig();
   const template = loadPromptTemplate();
   const feeds = enabledFeeds(loadFeeds());
+  // Sans clé Pexels, les posts partent sans illustration — c'est valide (contrat
+  // §8bis.3), et c'est ANNONCÉ. Une boucle qui tourne douze heures sans image
+  // parce qu'une variable manquait doit se voir à la première ligne du journal.
+  const pexelsConfig = loadPexelsConfig();
+  const pexels = pexelsConfig === null ? null : new PexelsClient(pexelsConfig);
 
   console.log(`Ollama    : ${ollamaConfig.baseUrl} · modèle ${ollamaConfig.model}`);
   console.log(`Gateway   : ${loadConfig().gatewayUrl}`);
   console.log(`Personas  : ${personas.map((p) => p.slug).join(', ')}`);
   console.log(`Sujets    : ${topics.min_shared_keywords} mots-clés communs = même sujet — pas deux posts sur le même produit dans la journée.`);
+  console.log(
+    pexels === null
+      ? 'Images    : AUCUNE — PEXELS_API_KEY absente du .env. Les posts partiront sans illustration.'
+      : `Images    : Pexels · repli générique « ${imageFallbackKeywords.join(' », « ')} »`,
+  );
   console.log('\n🚀 ENVOI RÉEL. Chaque cycle collecte, trie, génère et DÉPOSE. Ctrl+C pour arrêter.\n');
 
   const scheduler = new Scheduler(schedulerConfig, {
@@ -191,6 +203,15 @@ async function main(): Promise<number> {
                 // déposé, tenu par le registre du scheduler (Correctif 2).
                 publishedTitles,
                 generate: (item, profile) => generateDraft(item, profile, { complete: client.complete, template }),
+                ...(pexels === null
+                  ? {}
+                  : {
+                      illustrate: (item, persona) =>
+                        findIllustration(
+                          { persona, fallbackKeywords: imageFallbackKeywords, seed: item.id },
+                          { search: pexels.search },
+                        ),
+                    }),
                 onEvent: (event) => {
                   const at = new Date();
                   if (event.kind === 'collected') {
@@ -203,6 +224,13 @@ async function main(): Promise<number> {
                       line(at, `   ⤫ sujet écarté — ${drop.item.title.slice(0, 44)}`);
                       line(at, `     ${describeCollision(drop.collision)}`);
                     }
+                  } else if (event.kind === 'illustration') {
+                    line(
+                      at,
+                      event.outcome.kind === 'found'
+                        ? `   🖼 « ${event.outcome.query} »${event.outcome.fallback ? ' (repli)' : ''} — photo de ${event.outcome.image.photographer}`
+                        : `   🖼 pas d’illustration [${event.outcome.reason}]`,
+                    );
                   } else if (event.kind === 'draft') {
                     line(at, `   ✓ draft ${event.publication.persona.slug} — ${event.publication.draft.title.slice(0, 56)}`);
                   } else if (event.kind === 'rejected') {

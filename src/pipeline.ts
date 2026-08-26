@@ -18,7 +18,7 @@
  * Sans `--send`, `AUTOMATION_SECRET` n'est même pas lu : `loadConfig()` n'est
  * appelé que sur le chemin d'envoi.
  */
-import { loadConfig, loadDotEnv, loadOllamaConfig } from './config.js';
+import { loadConfig, loadDotEnv, loadOllamaConfig, loadPexelsConfig } from './config.js';
 import { GatewayClient } from './gateway-client.js';
 import { loadPersonasFile } from './editorial/persona.js';
 import { loadScoringConfig } from './editorial/scoring.js';
@@ -29,6 +29,8 @@ import { DEFAULT_DB_PATH, SourceStore } from './sources/store.js';
 import { generateDraft } from './generation/generator.js';
 import { loadPromptTemplate } from './generation/prompt.js';
 import { OllamaClient, OllamaError } from './generation/ollama-client.js';
+import { PexelsClient } from './illustration/pexels.js';
+import { findIllustration } from './illustration/illustrate.js';
 import { loadPipelineConfig } from './pipeline/settings.js';
 import { runPipeline, type PipelineEvent } from './pipeline/run.js';
 import { deliverPublications, type DeliveryEvent, type DeliveryRecord } from './delivery/deposit.js';
@@ -85,6 +87,17 @@ function onEvent(event: PipelineEvent): void {
       console.log(
         `\n  [${String(event.index).padStart(2)}/${event.total}] ${event.persona.slug.padEnd(16)} ` +
           `score ${event.score.toFixed(3)}  ${event.item.title.slice(0, 52)}…`,
+      );
+      break;
+    case 'illustration':
+      // Ce qu'on a ENVOYÉ, pas ce qui sera publié : un 201 ne prouve pas que
+      // l'image a été retenue (contrat §8bis.3). Le Gateway peut la refuser en
+      // silence — c'est l'écran de validation qui fait foi.
+      console.log(
+        event.outcome.kind === 'found'
+          ? `           🖼  « ${event.outcome.query} »${event.outcome.fallback ? ' (repli générique)' : ''} → ` +
+              `photo de ${event.outcome.image.photographer}`
+          : `           🖼  pas d’illustration [${event.outcome.reason}] ${event.outcome.detail.slice(0, 60)}`,
       );
       break;
     case 'draft':
@@ -152,7 +165,7 @@ async function main(): Promise<number> {
   loadDotEnv();
   const ollamaConfig = loadOllamaConfig();
   const client = new OllamaClient(ollamaConfig);
-  const { personas, houseStyleRules } = loadPersonasFile();
+  const { personas, houseStyleRules, imageFallbackKeywords } = loadPersonasFile();
   const scoring = loadScoringConfig();
   const topics = loadTopicConfig();
   const config = loadPipelineConfig();
@@ -175,6 +188,13 @@ async function main(): Promise<number> {
     ledger.date === capDay(new Date(), schedulerConfig.cap_timezone) ? ledger.published_titles : [];
   const template = loadPromptTemplate();
 
+  // L'ILLUSTRATION EST OPTIONNELLE (contrat §8bis.3), donc l'absence de clé n'est
+  // pas une erreur — mais elle est ANNONCÉE. Le silence serait de découvrir dans
+  // trois semaines que le feed n'a jamais eu d'images parce qu'une variable
+  // manquait dans le `.env`.
+  const pexelsConfig = loadPexelsConfig();
+  const pexels = pexelsConfig === null ? null : new PexelsClient(pexelsConfig);
+
   // Le client Gateway n'est construit QUE sur le chemin d'envoi : sans `--send`,
   // le `.env` n'a besoin de rien d'autre qu'`OLLAMA_MODEL`.
   const gateway = send ? new GatewayClient(loadConfig()) : null;
@@ -189,6 +209,11 @@ async function main(): Promise<number> {
   console.log(
     `Sujets   : ${topics.min_shared_keywords} mots-clés communs = même sujet · ` +
       `${publishedTitles.length} déjà publié(s) aujourd’hui (${ledger.date})`,
+  );
+  console.log(
+    pexels === null
+      ? 'Images   : AUCUNE — PEXELS_API_KEY absente du .env. Les posts partiront sans illustration.'
+      : `Images   : Pexels · repli générique « ${imageFallbackKeywords.join(' », « ')} »`,
   );
 
   if (gateway === null) {
@@ -233,6 +258,17 @@ async function main(): Promise<number> {
     ...(noCollect ? {} : { collect: () => runCollection(feeds, store) }),
     loadItems: () => store.latest(Number.MAX_SAFE_INTEGER),
     generate: (item, profile) => generateDraft(item, profile, { complete: client.complete, template }),
+    ...(pexels === null
+      ? {}
+      : {
+          illustrate: (item, persona) =>
+            findIllustration(
+              // La graine est l'`id` de l'article : deux articles n'ont pas la
+              // même photo, et le même article rejoué garde la sienne.
+              { persona, fallbackKeywords: imageFallbackKeywords, seed: item.id },
+              { search: pexels.search },
+            ),
+        }),
     publishedTitles,
     onEvent,
   });

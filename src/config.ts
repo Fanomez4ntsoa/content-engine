@@ -119,3 +119,62 @@ export function loadOllamaConfig(env: NodeJS.ProcessEnv = process.env): OllamaCo
     temperature,
   };
 }
+
+/**
+ * Configuration de la banque d'images (Visuel Lot 3b).
+ *
+ * SÉPARÉE des deux autres, pour la même raison qu'`OllamaConfig` : chercher une
+ * illustration ne contacte ni le Gateway ni le LLM. Exiger `AUTOMATION_SECRET`
+ * pour interroger Pexels lierait deux choses que rien ne lie.
+ */
+export interface PexelsConfig {
+  /** Base de l'API Pexels, sans slash final. */
+  baseUrl: string;
+  /** Clé API. En-tête `Authorization`, jamais dans une URL ni un journal. */
+  apiKey: string;
+  /** Timeout HTTP en millisecondes. */
+  timeoutMs: number;
+  /** Photos demandées par recherche — dans lesquelles une seule sera retenue. */
+  perPage: number;
+}
+
+/**
+ * Court et assumé, à l'inverse d'Ollama : Pexels est un CDN qui répond en
+ * quelques centaines de millisecondes, et une illustration est un ORNEMENT.
+ * Faire attendre le pipeline une demi-minute pour une photo serait un mauvais
+ * échange — au-delà de ce délai, le post part sans image et c'est très bien.
+ */
+const DEFAULT_PEXELS_TIMEOUT_MS = 8_000;
+
+/**
+ * 15 photos par recherche.
+ *
+ * Assez pour que deux articles de la même persona n'aient pas la même image le
+ * même jour (`illustrate.ts` en choisit une d'après l'article) ; pas au point de
+ * descendre dans la queue de pertinence, où les résultats s'éloignent du sujet.
+ */
+const DEFAULT_PEXELS_PER_PAGE = 15;
+
+/**
+ * Charge la configuration Pexels, ou rend `null` si aucune clé n'est fournie.
+ *
+ * `null` PLUTÔT QU'UNE ERREUR, et c'est le seul chargeur du dépôt qui se permet
+ * cela : l'illustration est optionnelle par construction (contrat §8bis.3), donc
+ * un `.env` sans clé doit produire des posts sans image, pas un pipeline mort.
+ *
+ * Ce n'est pas pour autant un défaut silencieux — ce que CLAUDE.md D.17 proscrit :
+ * l'appelant ANNONCE l'absence de clé au démarrage, en toutes lettres. Le
+ * silence serait de découvrir trois semaines plus tard que le feed n'a jamais
+ * eu d'images parce qu'une variable manquait.
+ */
+export function loadPexelsConfig(env: NodeJS.ProcessEnv = process.env): PexelsConfig | null {
+  const apiKey = env['PEXELS_API_KEY']?.trim();
+  if (!apiKey) return null;
+
+  return {
+    baseUrl: (env['PEXELS_URL']?.trim() || 'https://api.pexels.com').replace(/\/+$/, ''),
+    apiKey,
+    timeoutMs: positiveNumber(env, 'PEXELS_TIMEOUT_MS', DEFAULT_PEXELS_TIMEOUT_MS),
+    perPage: positiveNumber(env, 'PEXELS_PER_PAGE', DEFAULT_PEXELS_PER_PAGE),
+  };
+}

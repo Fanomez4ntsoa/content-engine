@@ -8,6 +8,10 @@
     "Ce qui relève de l'annonce ou de la rumeur est présenté comme tel, jamais comme un fait acquis."
   ],
 
+  "_comment_image": "Visuel Lot 3b — mots-clés de recherche d'ILLUSTRATION (Pexels). EN ANGLAIS, et c'est une mesure du 2026-08-26 sur l'API réelle : « smartphone repair » rend 8000 résultats tous sur des téléphones, « réparation téléphone » 1507 et un panorama des toits de Nice en tête. Chaque mot-clé porte le NOM DE L'OBJET : « repair shop » seul rend un garage automobile, « technology » seul des tablettes. NE PAS y recopier « interests », qui sert à mesurer et non à chercher une photo.",
+
+  "image_fallback_keywords": ["smartphone", "modern smartphone", "smartphone technology"],
+
   "personas": [
     {
       "slug": "lpdp-premium",
@@ -47,6 +51,7 @@
         { "term": "design", "weight": 0.75 },
         { "term": "5g", "weight": 0.75 }
       ],
+      "image_keywords": ["flagship smartphone", "premium smartphone", "modern smartphone"],
       "frequency": null,
       "allowed_groups": [],
       "behavior": null
@@ -90,6 +95,7 @@
         { "term": "smartphone", "weight": 1 },
         { "term": "telephone", "weight": 1 }
       ],
+      "image_keywords": ["smartphone repair", "phone screen repair", "recycled phone"],
       "frequency": null,
       "allowed_groups": [],
       "behavior": null
@@ -134,6 +140,7 @@
         { "term": "pixel", "weight": 1.25 },
         { "term": "android", "weight": 1 }
       ],
+      "image_keywords": ["AI smartphone", "futuristic smartphone", "smartphone technology"],
       "frequency": null,
       "allowed_groups": [],
       "behavior": null

@@ -50,6 +50,7 @@ const PREMIUM: Persona = {
   tone: 'enthousiaste',
   preferred_format: 'brève, une question à la fin',
   interests: [{ term: 'flagship', weight: 2.5 }, { term: 'smartphone', weight: 1.25 }],
+  image_keywords: ['flagship smartphone'],
   frequency: null,
   allowed_groups: [],
   behavior: null,

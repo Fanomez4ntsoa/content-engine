@@ -10,7 +10,7 @@ Le Content Engine est la partie « moteur IA » du projet. La partie « platefor
 encore déployée en prod** (choix assumé : on déploie tout ensemble quand le
 moteur est prêt). Les deux communiquent via le contrat `docs/CONTRACT.md`.
 
-Branche de travail actuelle : `feat/structured-source` (partie de `feat/scheduling`).
+Branche de travail actuelle : `feat/pexels-image` (partie de `feat/structured-source`).
 
 ## Lots du Content Engine
 
@@ -25,6 +25,7 @@ Branche de travail actuelle : `feat/structured-source` (partie de `feat/scheduli
 | Correctif 2 | Déduplication par sujet (pas deux posts sur le même produit dans la journée) | ✅ f868f7a — commité |
 | Correctif 3 | Périmètre : écarte les ordinateurs portables (on reste sur le mobile) | ✅ f5509b7 — commité |
 | Visuel 1b | Source en champ structuré, retirée du body | ✅ 5c85980 — **prouvé en réel le 2026-08-25** |
+| Visuel 3b | Illustration Pexels par persona (URL + photographe) | 🔄 codé et testé — **démo réelle en attente de feu vert** |
 
 ⚠️ Le lot 5 a corrigé l'intitulé du lot : **pas** de collecte nocturne à 02:00. La machine est un
 PC de bureau éteint la nuit — voir `CLAUDE.md` D.15.
@@ -654,6 +655,39 @@ Le LLM n'a écrit ni URL ni nom de média — la règle n°4 du prompt tient, et
 - Les 5 posts de démo sont en `pending_review` : c'est sur `/admin/automation` que se vérifie le
   rendu du lien « Source : … », qui est le but visible du lot.
 
+## Visuel Lot 3b — l'illustration Pexels (codé, pas encore prouvé en réel)
+
+Côté Laravel, le lot 3a (`feat/post-image`, commit `3a4c53a4`) accepte `image: { url,
+photographer }`, télécharge sous protection SSRF stricte (`images.pexels.com` seul), ré-héberge
+sur R2 et affiche « Photo : X / Pexels ». Ce lot-ci fait l'émission côté moteur.
+
+**Ce qui a été écrit :**
+- `src/illustration/pexels.ts` — client `GET /v1/search`, `fetch` natif, zéro dépendance
+  nouvelle. Clé en en-tête `Authorization`. Variante `large` (940 × 650). Lève une
+  `PexelsError` typée (`unauthorized`, `rate_limited`, `network_error`…).
+- `src/illustration/illustrate.ts` — mots-clés de la persona, puis UN repli générique, puis
+  rien. Ne lève jamais. La photo est choisie d'après l'`id` de l'article, pas au hasard.
+- `config/personas.json` — `image_keywords` par persona + `image_fallback_keywords` commun.
+- `ImageSchema` dans `src/contract.ts` — hôte `images.pexels.com` exigé À L'IDENTIQUE.
+- Intégration : dépendance `illustrate` injectée dans `runPipeline`, appelée APRÈS le draft
+  retenu. Câblée dans `npm run pipeline` et `npm run schedule -- --send`.
+- 40 tests, aucun réseau. `docs/CONTRACT.md` re-copié (commit `3a4c53a4`, blob `89db0dfe`).
+
+**Ce que la mesure a tranché** (probes sur l'API réelle, 2026-08-26) :
+- **L'anglais, et pas par goût.** « smartphone repair » → 8000 résultats, 8/8 sur des
+  téléphones. « réparation téléphone » → 1507, et un panorama des toits de Nice en tête.
+- **Le nom de l'objet ancre la recherche.** « repair shop » seul rend un garage automobile,
+  « technology » seul des tablettes. Même leçon qu'en D.11 et D.20.
+- **Pexels ne rend JAMAIS zéro résultat.** Une requête absurde (`zzqxwvblorptnk`) rend 581
+  photos de mode et de cosplay. Le repli générique est donc un filet pour un tableau vide,
+  pas le chemin courant — il ne se déclenchera quasiment jamais en pratique. C'est une
+  limite connue du garde-fou, pas un défaut du code : rien ne protège contre une photo
+  hors sujet rendue avec aplomb.
+
+**Reste à faire : la démo réelle.** Pré-requis à contrôler à la main (D.22, contrat §8bis.5) —
+Laravel sur `feat/post-image`, migration 3a jouée, stockage média opérationnel, kill switch
+ouvert, secret aligné. `/health` ne distingue PAS un Gateway à jour d'un Gateway antérieur.
+
 ## Décision d'architecture à respecter — Personas éditoriales (NE PAS implémenter maintenant)
 
 Un document dédié existe : `docs/lpdp-personas-virtuelles-animation-communaute.md`
@@ -759,8 +793,14 @@ contrat + schéma + affichage (autant faire les migrations d'un coup) :
    plus haut. Le refus du raccourcisseur externe (TinyURL/Bitly) tient toujours :
    perte de transparence + dépendance fragile + tracking.
 
-3. **Images sur les posts** (nouveau, gros chantier — post-test) : casser la
-   monotonie du feed texte-seul. NE PAS reprendre l'image de l'article source
+3. ~~**Images sur les posts**~~ → **FAIT côté code, sorti de la Phase 10.** Livré en Visuel
+   Lot 3a (Laravel : contrat §8bis, `image_path` + `image_photographer`, téléchargement
+   SSRF-safe, R2, crédit affiché) et Visuel Lot 3b (ce dépôt). La voie retenue est bien celle
+   qui était prévue — banque libre de droits (Pexels), recherche par mots-clés, **jamais**
+   l'image de l'article source. Une précision par rapport à la prévision ci-dessous : cela
+   n'a PAS rouvert `media` ni demandé une v2 du contrat — `image` est un champ distinct, et
+   une révision rétro-compatible de la v1. Texte d'origine, pour mémoire :
+   casser la monotonie du feed texte-seul. NE PAS reprendre l'image de l'article source
    (contrefaçon, traçable, risqué). Voie retenue : banque d'images libres de
    droits (Unsplash/Pexels via API) — image générique pertinente par mots-clés,
    légale et gratuite. Rouvre le champ media (contrat v2) : transport, sécurité

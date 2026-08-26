@@ -13,6 +13,7 @@ import { z } from 'zod';
  * | Champ                | CE-Lot 4a                                            |
  * |----------------------|------------------------------------------------------|
  * | `interests`          | **actif** — c'est le cœur du scoring                 |
+ * | `image_keywords`     | **actif** — Visuel 3b, recherche d'illustration       |
  * | `slug`               | actif — identifie la persona, sera l'`agent_slug`     |
  * | `display_name`       | actif — affichage seulement                           |
  * | `editorial_identity` | actif — affichage seulement                           |
@@ -77,6 +78,37 @@ export const PersonaSchema = z
      * décrit une forme, jamais un nombre de caractères à atteindre.
      */
     preferred_format: z.string().min(1),
+    /**
+     * Mots-clés de recherche d'ILLUSTRATION (Visuel Lot 3b). Rien à voir avec
+     * `interests`, et surtout pas les mêmes valeurs.
+     *
+     * ⚠️ NE JAMAIS FUSIONNER LES DEUX LISTES. `interests` sert à MESURER : termes
+     * normalisés, sans accents, parfois tronqués (« reparabilite », « ecran
+     * casse »). Ceux-ci partent tels quels à une API de banque d'images qui
+     * indexe des légendes de photos. « reparabilite » n'y décrit aucune photo,
+     * et « ecran casse » sans accent non plus.
+     *
+     * Ils ne touchent PAS non plus au prompt — c'est la règle de D.13 dans
+     * l'autre sens : ce qui sert à chercher une image ne décrit pas un sujet de
+     * rédaction. `toPersonaProfile()` ne les transmet pas, un test le verrouille.
+     *
+     * En ANGLAIS, et c'est une mesure, pas un goût. Comparé sur l'API réelle le
+     * 2026-08-26 : « smartphone repair » → 8000 résultats, les 8 premiers sur des
+     * téléphones ; « réparation téléphone » → 1507 résultats, et un panorama des
+     * toits de Nice en première position. Pexels indexe ses légendes en anglais ;
+     * une requête française passe par une traduction approximative et un fonds
+     * cinq fois plus petit. Le contenu du post reste évidemment en français.
+     *
+     * Chaque mot-clé doit porter LE NOM DE L'OBJET (« smartphone », « phone »).
+     * Même leçon qu'en D.11 et D.20 : mesuré le même jour, « repair shop » rend
+     * un GARAGE AUTOMOBILE, et « technology » des tablettes. C'est le nom du
+     * mobile qui ancre la recherche, pas le thème.
+     *
+     * Une liste VIDE est permise, et se lit « générique seulement » : la clé,
+     * elle, reste obligatoire — une persona qui l'omet serait illustrée au
+     * hasard du repli sans que personne l'ait décidé.
+     */
+    image_keywords: z.array(z.string().min(2)),
     frequency: unusedValue('frequency', 'CE-Lot 5 — scheduling'),
     allowed_groups: unusedList('allowed_groups', 'interactions, hors périmètre'),
     behavior: unusedValue('behavior', 'interactions, hors périmètre'),
@@ -101,7 +133,22 @@ export type Persona = z.infer<typeof PersonaSchema>;
 const PersonasFileSchema = z
   .object({
     _comment: z.string().optional(),
+    /** Le pourquoi des mots-clés d'image, à côté des mots-clés eux-mêmes. */
+    _comment_image: z.string().optional(),
     house_style_rules: z.array(z.string().min(1)).min(1),
+    /**
+     * Le REPLI d'illustration, commun à toutes les personas (Visuel Lot 3b).
+     *
+     * Ici et pas dans `config/pipeline.json` : tous les mots-clés d'image se
+     * règlent alors dans UN seul fichier, celui-là. Même raisonnement que
+     * `house_style_rules`, qui n'appartient à aucune persona en particulier mais
+     * n'a de sens qu'à côté d'elles.
+     *
+     * `.min(1)` : sans repli, une persona à `image_keywords` vide n'aurait
+     * aucune recherche à faire. Le champ est le dernier filet, il ne peut pas
+     * être vide lui-même.
+     */
+    image_fallback_keywords: z.array(z.string().min(2)).min(1),
     personas: z.array(PersonaSchema).min(1),
   })
   .strict();
@@ -111,6 +158,8 @@ export const DEFAULT_PERSONAS_PATH = resolve(process.cwd(), 'config/personas.jso
 export interface PersonasFile {
   personas: Persona[];
   houseStyleRules: string[];
+  /** Mots-clés d'illustration de repli, communs à toutes les personas. */
+  imageFallbackKeywords: string[];
 }
 
 /** Charge et VALIDE les personas. Même idiome que `loadFeeds()`. */
@@ -151,5 +200,9 @@ export function loadPersonasFile(path = DEFAULT_PERSONAS_PATH): PersonasFile {
     throw new Error(`Configuration des personas invalide : deux personas partagent le même slug (${path}).`);
   }
 
-  return { personas, houseStyleRules: result.data.house_style_rules };
+  return {
+    personas,
+    houseStyleRules: result.data.house_style_rules,
+    imageFallbackKeywords: result.data.image_fallback_keywords,
+  };
 }

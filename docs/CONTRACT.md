@@ -4,8 +4,8 @@
 > **Interface :** contrat entre le `Content Engine` (machine externe) et l'`Automation Gateway` (intégré au projet Laravel).
 > **Version du contrat :** `v1` — endpoint unique `/automation/v1`.
 > **Statut :** figé pour le MVP. Une rupture de compatibilité donnerait un `/automation/v2` ; une **révision rétro-compatible** reste en `v1` et est datée et justifiée à l'endroit qu'elle modifie.
-> **Révisions de la v1 :** §9 (convention de `posted_on`, clôture du Lot 3) — §8 (**attribution de source acceptée, persistée et affichée**, 2026-08-25).
-> **Portée v1 :** publications texte uniquement. Aucune image, aucun autre type de contenu (§10).
+> **Révisions de la v1 :** §9 (convention de `posted_on`, clôture du Lot 3) — §8 (**attribution de source acceptée, persistée et affichée**, 2026-08-25) — §8bis (**illustration Pexels téléchargée et ré-hébergée**, 2026-08-26).
+> **Portée v1 :** publications texte, avec une **illustration optionnelle** issue d'une banque libre de droits (§8bis). Les images de presse (`media`) restent interdites, comme tout autre type de contenu (§10).
 
 ---
 
@@ -115,6 +115,10 @@ Idempotency-Key: 3f6b0c2e-5d41-53a7-9e10-8c2a7b19d4aa
     "publisher": "Exemple",
     "license": "quote"
   },
+  "image": {
+    "url": "https://images.pexels.com/photos/404280/pexels-photo-404280.jpeg",
+    "photographer": "Joey Farina"
+  },
   "meta": {
     "topic": "actualites",
     "model": "nom-du-modele-local",
@@ -135,8 +139,9 @@ Idempotency-Key: 3f6b0c2e-5d41-53a7-9e10-8c2a7b19d4aa
 | `link.type` | string | non | `product` \| `prestation`. |
 | `link.id` | integer | non | Réutilise `linked_id`. ⚠️ Pas de contrainte FK côté base : un `id` inexistant est accepté silencieusement et rendra simplement `linked_item: null` à l'affichage. Le Content Engine est responsable de la validité de l'`id`. |
 | `source` | object | non | Attribution (§8). **Validé, persisté et affiché** depuis la révision du 2026-08-25. Reste **optionnel**. S'il est fourni, `source.publisher` **et** `source.url` sont exigés ensemble (l'un sans l'autre → `422`), `source.url` doit être une URL **`https://`** bien formée (≤ 2048 car.) — tout autre schéma (`http:`, `javascript:`, `data:`…) → `422` — et `source.publisher` fait 1 à 100 caractères. |
+| `image` | object | non | Illustration (§8bis). **Ouvert par la révision du 2026-08-26.** Reste **optionnel**. S'il est fourni, `image.url` **et** `image.photographer` sont exigés ensemble (l'un sans l'autre → `422`), `image.url` doit être une URL **`https://`** bien formée (≤ 2048 car.) et pointer vers un **hôte Pexels en liste blanche**, `image.photographer` fait 1 à 100 caractères. L'image est **téléchargée puis ré-hébergée** par le serveur ; l'URL Pexels n'est jamais servie au public. Un téléchargement qui échoue **ne fait pas échouer le dépôt** : le post est créé sans image. |
 | `meta` | object | non | Métadonnées libres. Journalisées pour l'analyse post-test. |
-| `media` | — | **interdit en v1** | Toute présence du champ `media` → `422`. |
+| `media` | — | **interdit** | Toute présence du champ `media` → `422`. Distinct d'`image` — voir §8bis.0. |
 
 **Réponse `201` (créé)**
 
@@ -352,6 +357,133 @@ d'activer le moteur.
 
 ---
 
+## 8bis. Image d'illustration (révision du 2026-08-26)
+
+> **Statut : révision RÉTRO-COMPATIBLE, même préfixe `/automation/v1/`.**
+> Un post sans `image` reste parfaitement valide et se comporte exactement comme avant.
+
+### 8bis.0 Pourquoi `image` et non `media`
+
+`media` reste **interdit** (§10), et cette révision ne le rouvre pas. Ce n'est pas
+une subtilité de nommage — les deux champs répondent à deux risques distincts :
+
+| | `media` (fermé) | `image` (ouvert) |
+|---|---|---|
+| Provenance | Libre — en pratique, l'illustration de l'article source | **Pexels uniquement**, liste blanche serveur |
+| Risque | **Copyright** : reproduire l'image d'un éditeur de presse | Écarté : banque libre de droits |
+| Attribution | Aucune | **Obligatoire** (`photographer`), affichée |
+
+Garder les deux champs séparés est ce qui rend cette frontière lisible et
+vérifiable. Les fusionner rouvrirait `media` en douce, sans que personne n'ait
+décidé d'assumer le risque juridique qui l'avait fait fermer.
+
+**Règle absolue : jamais l'image de l'article source.** Le Content Engine ne doit
+émettre que des URLs Pexels. Le serveur ne le lui fait pas confiance pour autant —
+il refuse tout hôte hors liste blanche (§8bis.2).
+
+**Liste blanche : `images.pexels.com`, et lui seul.** Établi empiriquement le
+2026-08-26 sur **248 photos réelles** de l'API (recherche + `curated` + tirage par
+identifiant des plus anciennes aux plus récentes), soit **1984 URLs** couvrant les
+8 variantes `src.*` : 100 % sur cet hôte. `www.pexels.com` et `api.pexels.com`
+apparaissent dans les réponses mais ne servent aucune image (page photo, profil,
+pagination).
+
+> Les URLs `src.*` portent des **paramètres de requête**
+> (`?auto=compress&cs=tinysrgb&dpr=1&fit=crop&h=200&w=280`) sur les variantes
+> redimensionnées. Le filtrage porte sur l'**hôte seul** : la query string ne le
+> perturbe pas. Le Content Engine peut donc envoyer n'importe quelle variante.
+
+### 8bis.1 Le champ
+
+```json
+"image": {
+  "url": "https://images.pexels.com/photos/404280/pexels-photo-404280.jpeg",
+  "photographer": "Joey Farina"
+}
+```
+
+- `url` — URL de l'image sur le CDN Pexels. `https://` **strict**, ≤ 2048 caractères.
+- `photographer` — nom du photographe (champ `photographer` de l'API Pexels), 1 à 100 caractères.
+
+Les deux sont **SOLIDAIRES** : l'un sans l'autre → `422`. Une image sans crédit
+n'est pas affichable (licence Pexels), un crédit sans image n'affiche rien.
+
+### 8bis.2 Ce que le serveur fait de cette URL — et ce qu'il n'en fait pas
+
+L'URL reçue n'est **jamais** servie au public. Le serveur :
+
+1. valide l'URL (schéma, hôte, port) ;
+2. **télécharge** l'image sous protection SSRF (§11bis) ;
+3. la **ré-héberge** sur son propre stockage (R2 en prod) ;
+4. persiste le **chemin** de sa copie et le nom du photographe.
+
+Le navigateur du visiteur charge donc l'image depuis **notre domaine**, jamais
+depuis `images.pexels.com`. Deux raisons : ne pas exposer les visiteurs à un tiers
+(fuite de `Referer`, traçage, disponibilité), et ne pas dépendre de la pérennité
+d'une URL que nous ne contrôlons pas.
+
+> **Corollaire pour le Content Engine :** l'URL envoyée n'a pas besoin d'être
+> durable. Elle est consommée une fois, à la réception.
+
+### 8bis.3 L'échec d'image ne fait jamais échouer le dépôt
+
+Si le téléchargement échoue — CDN injoignable, URL refusée par la liste blanche,
+contenu invalide, taille dépassée, timeout — **le post est créé quand même, sans
+image**, et la réponse reste `201`. L'échec est journalisé
+(`automation.image.rejected` avec sa raison, ou `automation.image.exception`).
+
+C'est un arbitrage explicite : le texte est le contenu, l'image est un ornement.
+Perdre une publication éditoriale parce qu'une banque d'images a hoqueté serait
+un mauvais échange.
+
+> ⚠️ **Ce que cela implique pour le Content Engine :** un `201` ne prouve **pas**
+> que l'image a été retenue. La réponse ne porte volontairement aucun champ
+> d'image — l'ajouter ferait croire à une garantie qui n'existe pas. Pour savoir
+> ce qui a été publié, c'est l'écran de validation humaine qui fait foi.
+
+### 8bis.4 Attribution — obligation, pas option
+
+Le crédit est affiché sous l'image, en clair : **« Photo : {photographer} / Pexels »**.
+
+C'est une obligation de la licence Pexels, et elle est appliquée **par
+construction** : le service d'affichage refuse de rendre une image dont le crédit
+est absent ou vide. Il n'existe aucun chemin par lequel une image Pexels
+s'afficherait sans son crédit.
+
+### 8bis.5 Rétro-compatibilité — pourquoi c'est une révision
+
+Même critère qu'en §12, et même conclusion qu'en §8.0 :
+
+- `image` était **absent** du contrat, donc **ignoré** par le Gateway (les clés hors
+  règles de validation ne sont pas refusées, elles sont jetées). Ce qui est refusé
+  aujourd'hui ne produisait rien hier.
+- Aucun payload existant ne change de comportement : sans `image`, le dépôt est
+  identique au précédent, colonnes à `NULL`.
+- Le préfixe d'URL reste `/automation/v1/`, et `contract_version` reste `v1`.
+
+> ⚠️ **Même prix qu'en §8.4 :** `/health` ne permet pas de savoir si le serveur a
+> déjà cette révision. Un `image` envoyé à un Gateway antérieur est **silencieusement
+> ignoré** — le post est créé sans image, sans erreur. C'est un échec bénin (pas de
+> perte de contenu), contrairement à la source, mais il faut le savoir : déployer
+> le serveur AVANT d'activer l'émission d'images côté Content Engine.
+
+### 8bis.6 Schéma
+
+Une migration additive, la **quatrième du projet à jouer à la main en production**
+(`deploy_production` ne joue pas les migrations) :
+
+| Colonne | Type | Contenu |
+|---|---|---|
+| `posts.image_path` | `varchar(255)` nullable | **Chemin** de notre copie (ex. `posts/automation/175x_abc.jpg`) — jamais une URL |
+| `posts.image_photographer` | `varchar(100)` nullable | Nom à créditer |
+
+`image_path` stocke un chemin et non une URL : l'URL publique est reconstruite à
+l'affichage par le disque configuré. Un chemin relatif ne peut pas, par
+construction, désigner un hôte externe — c'est ce qui rend la garantie de §8bis.2
+vérifiable plutôt que déclarative.
+
+---
+
 ## 9. Cycle de vie d'une publication
 
 ```text
@@ -400,7 +532,7 @@ Rejeté explicitement pour cadrer le test :
 
 | Élément | Comportement v1 | Raison |
 |---|---|---|
-| `media` (image) | `422` | Décision : texte seul d'abord. Le risque juridique (reproduction d'images de presse) est écarté au coût le plus faible. La révision §8 ne l'ouvre PAS — elle ne porte que l'attribution de source. |
+| `media` (image) | `422` | Décision : le risque juridique (reproduction d'images de PRESSE) est écarté au coût le plus faible. Ni la révision §8 (attribution de source) ni la révision §8bis (illustration Pexels) ne l'ouvrent : `image` est un champ **distinct**, borné à une banque libre de droits et à une liste blanche d'hôtes. Voir §8bis.0. |
 | `type` ≠ `post` | `422` | Événements, stories, flips, vidéos hors périmètre (voir dossier d'audit). |
 | Commentaires, likes, follows, messages | non exposés | Simuleraient une interaction sociale et déclencheraient des notifications vers des humains. Ligne rouge produit. |
 | Création de groupe / album | non exposé | Gouvernance (un bot admin de groupe) ou intérêt éditorial nul. |
@@ -419,6 +551,46 @@ Rejeté explicitement pour cadrer le test :
 | XSS | `body` rendu par interpolation échappée côté front (pas de `v-html`). Ne pas introduire de rendu HTML/markdown brut. |
 | Injection de schéma dans un `href` (`javascript:`, `data:`) via `source.url` | Trois barrières indépendantes : `https` exigé à la validation **avant stockage**, revalidé par le service d'affichage **avant d'être servi**, revalidé par le composant **avant de rendre le `<a>`**. Une URL qui échoue n'est pas rendue « sans lien » : elle est traitée comme une absence de source. |
 | Fuite de `window.opener` / `Referer` via le lien de source | `rel="noopener noreferrer"` sur le `<a>`, avec `target="_blank"`. |
+| **SSRF via `image.url`** (requête sortante vers un service interne, métadonnées cloud, `file://`) | **Sept barrières** — voir §11bis. C'est la menace principale ouverte par la révision §8bis. |
+| Exposition des visiteurs à un tiers via l'image | L'image est **ré-hébergée** : le navigateur ne contacte jamais Pexels (§8bis.2). `image_path` stocke un chemin, et le service d'affichage refuse toute valeur ressemblant à une URL absolue. |
+| XSS via le nom du photographe | Rendu par interpolation échappée (`{{ }}`), jamais `v-html` — comme `source.publisher`. |
+| Déni de service par téléchargement démesuré / lent | Taille bornée **pendant** le transfert (5 Mio, double mécanisme) + timeout 8 s. Le téléchargement a lieu **hors du verrou** du plafond, pour qu'un CDN lent ne sérialise pas le Gateway. |
+
+---
+
+## 11bis. Protection SSRF du téléchargement d'image (normatif)
+
+La révision §8bis fait faire au serveur une requête sortante **vers une URL
+choisie par un système externe**. C'est la définition du SSRF : la cible n'est pas
+l'image, c'est `http://169.254.169.254/latest/meta-data/`, `http://127.0.0.1:6379/`
+ou tout service interne joignable depuis le serveur mais pas depuis Internet.
+
+Sept barrières, appliquées **dans cet ordre**. Tout le filtrage est concentré dans
+un seul service (`PexelsImageFetcher`), seul point d'où part une requête sortante.
+
+| # | Barrière | Ce qu'elle ferme |
+|---|---|---|
+| 1 | **Schéma `https` strict** | `http:`, `file:`, `ftp:`, `gopher:`, `data:`, `dict:`… Liste **blanche** à un élément : rien à oublier, contrairement à une liste noire. |
+| 2 | **Liste blanche d'hôtes, correspondance EXACTE** | Tout hôte hors `images.pexels.com`. Pas de comparaison par suffixe (`*.pexels.com` accepterait un sous-domaine détourné). Hôte normalisé (casse, point final). Port borné à 443. Identifiants dans l'URL refusés (`https://images.pexels.com@evil.tld/`). |
+| 3 | **Résolution DNS complète + refus des IP internes** | Tous les A **et** AAAA sont résolus ; **une seule** IP privée/loopback/link-local/CGNAT/ULA/IPv4-mapped/6to4/NAT64 fait rejeter l'URL entière. |
+| 4 | **Épinglage DNS** (`CURLOPT_RESOLVE`) | Le **DNS rebinding** : sans épinglage, un domaine à TTL nul peut répondre une IP publique à notre validation et `127.0.0.1` à la connexion de curl. L'IP contactée est, par construction, celle qui a été validée. |
+| 5 | **Aucune redirection suivie** | `FOLLOWLOCATION=false`, `MAXREDIRS=0`, `200` **strict**, `PROTOCOLS=https`. Suivre une 302 annulerait les barrières 2, 3 et 4 d'un coup. |
+| 6 | **Taille bornée pendant le transfert** | 5 Mio, par `MAXFILESIZE` (`Content-Length` annoncé) **et** `PROGRESSFUNCTION` (octets réellement reçus — couvre un serveur qui ment ou répond en `chunked`). Vérifier après coup arriverait trop tard. |
+| 7 | **Contenu réellement image** | `Content-Type` dans `{jpeg, png, webp}` **et** octets relus par `getimagesizefromstring()`, les deux devant concorder. Le `Content-Type` seul est déclaratif. Pas de SVG (XML porteur de script). |
+
+**Timeouts** : 8 s pour le transfert complet, 4 s pour la connexion. Volontairement
+bas — un hôte qui accepte la connexion puis n'envoie plus rien (tarpit)
+immobiliserait sinon un worker PHP indéfiniment, pour un coût nul côté attaquant.
+
+**Aucune exception ne remonte** : tout échec vaut `null` et une ligne de log, et le
+post est créé sans image (§8bis.3).
+
+> ⚠️ **Limite connue, assumée.** La barrière 3 refuse les IP internes ; la barrière
+> 2 rend cet espace inatteignable **plus tôt** puisqu'aucune IP littérale n'est
+> dans la liste blanche d'hôtes. La barrière 3 ne sert donc réellement que si un
+> hôte **listé** venait à résoudre vers une adresse interne — cas de compromission
+> DNS de Pexels. Elle est conservée pour cette raison précise : la défense ne doit
+> pas reposer sur la seule liste blanche.
 
 ---
 
@@ -428,7 +600,8 @@ Rejeté explicitement pour cadrer le test :
 - **Il n'existe aucun autre mécanisme de version** : ni en-tête, ni champ de payload. Un client ne peut pas déclarer ce qu'il parle, et le serveur ne peut pas négocier. C'est ce qui rend le préfixe d'URL structurant — et ce qui fait qu'une révision rétro-compatible **doit** rester au même préfixe, sous peine de faire changer une URL de configuration des deux côtés pour rien.
 - **Révision vs rupture — le critère retenu.** Une révision garde le préfixe si tout ce qui *produisait un effet* continue de le produire. Un durcissement de validation sur un champ jusqu'ici **ignoré** est une révision : ce qui est refusé aujourd'hui ne faisait rien hier. Une rupture, elle, retire ou modifie un comportement dont un appelant bénéficiait.
 - **Le prix d'une révision, à connaître :** elle ne change pas `contract_version`, donc `/health` ne permet pas de savoir si le serveur l'a déjà. Quand une révision exige que le client change en même temps — comme celle de §8 — c'est **l'ordre de déploiement** qui protège, et lui seul (§8.4).
-- Ajouts envisagés pour une v2, **hors périmètre du présent contrat** : support `media` (image, via récupération d'URL durcie anti-SSRF déjà présente côté serveur), types additionnels, badge « compte officiel » sur le profil.
+- **Livré depuis** : l'illustration par URL distante durcie anti-SSRF, envisagée ici pour une v2, a finalement été faite en **révision** sous le champ `image` (§8bis) — pour la même raison qu'en §8.0 : le préfixe d'URL est le seul mécanisme de version, et rien de ce qui produisait un effet ne change. `media` reste fermé (§8bis.0).
+- Ajouts encore envisagés pour une v2, **hors périmètre du présent contrat** : types additionnels (événements, vidéos), badge « compte officiel » sur le profil.
 - Le champ `contract_version` de `/health` permet au Content Engine de vérifier l'alignement de version — pas l'état d'une révision (§4.2).
 
 ---

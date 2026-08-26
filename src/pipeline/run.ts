@@ -8,6 +8,8 @@ import type { PersonaProfile } from '../generation/persona.js';
 import type { GenerationOutcome } from '../generation/generator.js';
 import type { RejectionReason } from '../generation/draft.js';
 import { OllamaError } from '../generation/ollama-client.js';
+import type { IllustrationOutcome } from '../illustration/illustrate.js';
+import type { Illustration } from '../illustration/pexels.js';
 import { toPersonaProfile } from './profile.js';
 import { assemblePublication, type Publication } from './publication.js';
 import type { PipelineConfig } from './settings.js';
@@ -63,6 +65,7 @@ export type PipelineEvent =
   | { kind: 'scored'; scanned: number; eligible: number }
   | { kind: 'deduped'; kept: number; dropped: TopicDropRecord[] }
   | { kind: 'attempt'; index: number; total: number; item: SourceItem; persona: Persona; score: number }
+  | { kind: 'illustration'; item: SourceItem; persona: Persona; outcome: IllustrationOutcome }
   | { kind: 'draft'; publication: Publication }
   | { kind: 'rejected'; record: RejectionRecord }
   | { kind: 'stopped'; reason: StopReason };
@@ -77,6 +80,23 @@ export interface PipelineDeps {
   loadItems: () => SourceItem[];
   /** Le générateur du CE-Lot 3, ou son mock. */
   generate: (item: SourceItem, profile: PersonaProfile) => Promise<GenerationOutcome>;
+  /**
+   * La recherche d'illustration (Visuel Lot 3b), ou son mock.
+   *
+   * INJECTÉE, comme `collect` et `generate` : ce module n'importe pas le client
+   * Pexels, et les tests du pipeline ne touchent toujours à aucun réseau.
+   *
+   * ABSENTE = pas d'illustration du tout. C'est le cas d'un `.env` sans
+   * `PEXELS_API_KEY`, et le pipeline s'en accommode : les posts partent sans
+   * image, ce qui est un payload valide (contrat §8bis.3). L'appelant, lui,
+   * annonce l'absence de clé — voir `loadPexelsConfig()`.
+   *
+   * Elle ne doit JAMAIS lever : `findIllustration()` transforme déjà toute panne
+   * en `{ kind: 'none' }`. Une exception qui remonterait ici ferait perdre un
+   * draft déjà payé en GPU pour une photo — exactement l'échange que le contrat
+   * §8bis.3 refuse.
+   */
+  illustrate?: (item: SourceItem, persona: Persona) => Promise<IllustrationOutcome>;
   /**
    * Titres des articles DÉJÀ DÉPOSÉS pendant la journée en cours — la mémoire
    * du filtre de sujet (Correctif 2).
@@ -279,12 +299,30 @@ export async function runPipeline(
       return true; // on pioche le suivant : la place reste à prendre
     }
 
+    // L'illustration se cherche APRÈS le draft, jamais avant.
+    //
+    // Le draft, lui, se fait rejeter une fois sur deux (reprise littérale,
+    // écriture non latine) : chercher la photo d'abord dépenserait un appel
+    // d'API — et une part du quota Pexels — pour un texte qui ne partira pas.
+    // Même raisonnement qu'en D.16 pour le GPU, à l'échelle près.
+    //
+    // Et ce n'est jamais bloquant : `illustrate` absente, ou rendant
+    // `{ kind: 'none' }`, assemble un payload sans `image`. Un post sans photo
+    // reste un post ; un article perdu faute de photo serait une perte sèche.
+    let image: Illustration | null = null;
+    if (deps.illustrate !== undefined) {
+      const illustration = await deps.illustrate(candidate.item, persona);
+      if (illustration.kind === 'found') image = illustration.image;
+      deps.onEvent?.({ kind: 'illustration', item: candidate.item, persona, outcome: illustration });
+    }
+
     const publication = assemblePublication({
       item: candidate.item,
       persona,
       score,
       draft: outcome.draft,
       config,
+      image,
     });
     publications.push(publication);
     taken.set(persona.slug, (taken.get(persona.slug) ?? 0) + 1);

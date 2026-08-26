@@ -3,6 +3,7 @@ import { idempotencyKeyForBody } from '../idempotency.js';
 import type { Draft } from '../generation/draft.js';
 import type { Persona } from '../editorial/persona.js';
 import type { SourceItem } from '../sources/source-item.js';
+import type { Illustration } from '../illustration/pexels.js';
 import type { PipelineConfig } from './settings.js';
 
 /**
@@ -77,10 +78,18 @@ export interface PublicationInput {
   score: number;
   draft: Draft;
   config: PipelineConfig;
+  /**
+   * Illustration Pexels, ou son absence (Visuel Lot 3b, contrat §8bis).
+   *
+   * OPTIONNELLE de bout en bout : `null` ou omise assemble un payload sans le
+   * champ `image`, parfaitement valide. Aucun post n'est jamais bloqué faute de
+   * photo — le texte est le contenu, l'image un ornement (§8bis.3).
+   */
+  image?: Illustration | null;
 }
 
 /** Assemble la publication. Aucun appel réseau, aucune écriture. */
-export function assemblePublication({ item, persona, score, draft, config }: PublicationInput): Publication {
+export function assemblePublication({ item, persona, score, draft, config, image }: PublicationInput): Publication {
   const body = composeBody(draft);
 
   const input: PostInput = {
@@ -98,6 +107,21 @@ export function assemblePublication({ item, persona, score, draft, config }: Pub
       publisher: item.source,
       license: config.source_license,
     },
+    ...(image === null || image === undefined
+      ? {}
+      : {
+          // Illustration (contrat §8bis.1). `url` et `photographer` sont
+          // SOLIDAIRES : le crédit est une obligation de la licence Pexels, et
+          // la plateforme refuse d'afficher une image dont il manque. Ils
+          // partent donc du même objet ou ne partent pas.
+          //
+          // ⚠️ Cette URL ne vient JAMAIS de l'article source (contrat §8bis.0) :
+          // elle sort d'une recherche par mots-clés dans une banque libre de
+          // droits. Reproduire l'image d'un éditeur de presse est le risque de
+          // contrefaçon qui a fait fermer `media`. `ImageSchema` le verrouille
+          // en exigeant l'hôte du CDN Pexels.
+          image: { url: image.url, photographer: image.photographer },
+        }),
     meta: {
       source_item_id: item.id,
       persona: persona.slug,

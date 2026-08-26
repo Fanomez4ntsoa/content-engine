@@ -13,12 +13,25 @@ import { z } from 'zod';
  * d'URL en tient lieu, et le changer pour un champ préexistant ne servirait
  * qu'à faire diverger deux configurations.
  *
- * ⚠️ Corollaire (contrat §8.4) : `contract_version` vaut `v1` avant comme après
- * cette révision. Un Gateway qui persiste la source et un Gateway antérieur qui
- * l'ignore sont donc INDISCERNABLES par l'API. Comme le corps ne porte plus
- * l'attribution, déposer sur un Gateway antérieur publierait un contenu sans
- * aucune source, sans le moindre signal. C'est l'ORDRE DE DÉPLOIEMENT qui
- * protège — Laravel d'abord — et lui seul.
+ * RÉVISION du 2026-08-26 (contrat §8bis) : `image.{url,photographer}` ouvre une
+ * ILLUSTRATION optionnelle, téléchargée puis ré-hébergée par le serveur. Même
+ * raisonnement, même endpoint : le champ était absent donc ignoré, aucun payload
+ * existant ne change de comportement. ⚠️ `image` n'est PAS `media` : `media`
+ * reste interdit (§10, images de PRESSE, risque de contrefaçon), `image` n'admet
+ * qu'une banque libre de droits et impose l'attribution. Les fusionner rouvrirait
+ * `media` en douce.
+ *
+ * ⚠️ Corollaire (contrat §8.4, et §8bis.5 à l'identique) : `contract_version` vaut
+ * `v1` avant comme après ces révisions. Un Gateway à jour et un Gateway antérieur,
+ * qui jette purement et simplement les champs qu'il ne connaît pas, sont donc
+ * INDISCERNABLES par l'API. Les deux révisions n'y risquent pourtant pas la même
+ * chose :
+ *  - `source` — GRAVE. Le corps ne porte plus l'attribution, donc un dépôt sur un
+ *    Gateway antérieur publierait un contenu repris sans aucune source ;
+ *  - `image` — BÉNIN. Le post paraît sans illustration, et rien n'est perdu :
+ *    le texte est le contenu, l'image un ornement (§8bis.3).
+ * Dans les deux cas, c'est l'ORDRE DE DÉPLOIEMENT qui protège — Laravel d'abord —
+ * et lui seul.
  */
 /** ISO 8601 avec offset explicite obligatoire (`+02:00`, `-05:00` ou `Z`). */
 const ISO_WITH_OFFSET = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -51,6 +64,68 @@ export const SourceSchema = z
   })
   .strict();
 
+/**
+ * Hôte du CDN Pexels — le SEUL que le Gateway accepte (contrat §8bis.2).
+ *
+ * Établi empiriquement côté Laravel sur 248 photos réelles et 1984 URLs
+ * couvrant les 8 variantes `src.*` : 100 % sur cet hôte. `www.pexels.com` et
+ * `api.pexels.com` apparaissent dans les réponses de l'API mais ne servent
+ * aucune image (page photo, profil, pagination) — les autoriser n'ouvrirait
+ * rien d'utile et élargirait la surface.
+ */
+export const PEXELS_IMAGE_HOST = 'images.pexels.com';
+
+/**
+ * Illustration (contrat §8bis).
+ *
+ * Comme pour `SourceSchema`, les bornes reprennent CELLES DU GATEWAY, pour
+ * échouer ici — localement, avec un message lisible — plutôt qu'en 422 après un
+ * aller-retour réseau. Une borne de plus qu'ailleurs, et c'est la plus
+ * importante : **l'hôte**.
+ *
+ * ⚠️ LA RÈGLE ABSOLUE DU LOT : jamais l'image de l'article source. Reproduire
+ * l'illustration d'un éditeur de presse est exactement le risque de contrefaçon
+ * qui a fait fermer `media` (§8bis.0). Le Gateway ne nous fait pas confiance et
+ * refuse tout hôte hors liste blanche — mais un refus côté serveur est SILENCIEUX
+ * (le post part sans image, §8bis.3). Ce schéma est donc le seul endroit où une
+ * URL d'article se ferait remarquer, et il le fait bruyamment.
+ *
+ * L'hôte est comparé À L'IDENTIQUE, jamais par suffixe : `*.pexels.com`
+ * accepterait un sous-domaine détourné, et `https://images.pexels.com@evil.tld`
+ * a pour hôte RÉEL `evil.tld` — que `new URL()` donne correctement, là où un
+ * `startsWith` sur la chaîne se ferait berner.
+ *
+ * `url` et `photographer` sont solidaires par construction : tous deux requis
+ * dans l'objet. Une image sans crédit n'est pas affichable (licence Pexels), un
+ * crédit sans image n'affiche rien — et le Gateway répondrait 422.
+ */
+export const ImageSchema = z
+  .object({
+    url: z
+      .string()
+      .url()
+      .refine((u) => u.startsWith('https://'), {
+        message: 'image.url doit être une URL https:// (contrat §8bis.1).',
+      })
+      .refine(
+        (u) => {
+          try {
+            return new URL(u).hostname.toLowerCase() === PEXELS_IMAGE_HOST;
+          } catch {
+            return false;
+          }
+        },
+        {
+          message:
+            `image.url doit pointer vers ${PEXELS_IMAGE_HOST} — jamais l'illustration de l'article source ` +
+            '(contrat §8bis.0). Le Gateway la refuserait EN SILENCE : le post partirait sans image.',
+        },
+      )
+      .refine((u) => u.length <= 2048, { message: 'image.url dépasse 2048 caractères.' }),
+    photographer: z.string().min(1).max(100),
+  })
+  .strict();
+
 export const MetaSchema = z.record(z.string(), z.unknown());
 
 /**
@@ -80,6 +155,7 @@ export const PostPayloadSchema = z
     scheduled_at: z.string().regex(ISO_WITH_OFFSET, 'scheduled_at exige un offset explicite (ex. 2026-08-20T09:00:00+02:00)').optional(),
     link: LinkSchema.optional(),
     source: SourceSchema.optional(),
+    image: ImageSchema.optional(),
     meta: MetaSchema.optional(),
   })
   .strict();
@@ -118,6 +194,7 @@ export function buildPostPayload(input: PostInput, defaultAgentSlug: string): Po
   if (checked.scheduled_at !== undefined) payload['scheduled_at'] = checked.scheduled_at;
   if (checked.link !== undefined) payload['link'] = checked.link;
   if (checked.source !== undefined) payload['source'] = checked.source;
+  if (checked.image !== undefined) payload['image'] = checked.image;
   if (checked.meta !== undefined) payload['meta'] = checked.meta;
 
   return PostPayloadSchema.parse(payload);

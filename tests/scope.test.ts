@@ -210,6 +210,7 @@ const CHLOE: Persona = {
     { term: 'performances', weight: 1.5 },
     { term: 'smartphone', weight: 2 },
   ],
+  image_keywords: ['flagship smartphone'],
   frequency: null,
   allowed_groups: [],
   behavior: null,

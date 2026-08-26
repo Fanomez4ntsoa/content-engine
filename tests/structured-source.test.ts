@@ -52,6 +52,7 @@ const PERSONA: Persona = {
   tone: 'sobre',
   preferred_format: 'brève',
   interests: [{ term: 'smartphone', weight: 2 }],
+  image_keywords: ['flagship smartphone'],
   frequency: null,
   allowed_groups: [],
   behavior: null,
