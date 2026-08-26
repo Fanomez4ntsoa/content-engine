@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { PexelsClient, PexelsError, type Illustration } from '../src/illustration/pexels.js';
+import { PexelsClient, PexelsError, type Illustration, type Photo } from '../src/illustration/pexels.js';
+import { loadBrandConfig } from '../src/illustration/brand.js';
 import { findIllustration, pick } from '../src/illustration/illustrate.js';
 import { loadPexelsConfig, type PexelsConfig } from '../src/config.js';
 import { loadPersonasFile, type Persona } from '../src/editorial/persona.js';
@@ -35,6 +36,17 @@ import type { Draft } from '../src/generation/draft.js';
  */
 
 /* ─────────────────────────── fixtures ─────────────────────────── */
+
+/**
+ * La VRAIE table des marques, lue du dépôt — pas une copie de test.
+ *
+ * Correctif 4 : un doublon de fixture divergerait du fichier livré, et les tests
+ * verrouilleraient alors un vocabulaire que le pipeline n'utilise pas.
+ */
+const BRANDS = loadBrandConfig().brands;
+
+/** Un titre qui ne nomme aucune marque — le cas ordinaire (9 candidats sur 17). */
+const SANS_MARQUE = 'Les smartphones désormais interdits au lycée';
 
 const PEXELS: PexelsConfig = {
   baseUrl: 'https://api.pexels.com',
@@ -236,16 +248,21 @@ describe('PexelsClient — le transport', () => {
 describe('findIllustration — mots-clés de la persona, puis repli', () => {
   // Le paramètre est nommé même quand il ne sert pas : c'est lui qui donne à
   // `vi.fn` la signature `(query: string) => …`, donc l'accès aux requêtes émises.
-  const found = async (_query: string): Promise<Illustration[]> => [
-    { url: 'https://images.pexels.com/photos/1/x.jpeg', photographer: 'X' },
+  const found = async (_query: string): Promise<Photo[]> => [
+    {
+      url: 'https://images.pexels.com/photos/1/x.jpeg',
+      photographer: 'X',
+      alt: 'A modern smartphone on a wooden table',
+      page: 'https://www.pexels.com/photo/modern-smartphone-on-wooden-table-1/',
+    },
   ];
-  const empty = async (_query: string): Promise<Illustration[]> => [];
+  const empty = async (_query: string): Promise<Photo[]> => [];
 
   it('chaque persona cherche avec SES mots-clés', async () => {
     const search = vi.fn(found);
 
-    await findIllustration({ persona: PREMIUM, fallbackKeywords: FALLBACK, seed: 'a' }, { search });
-    await findIllustration({ persona: REPARATION, fallbackKeywords: FALLBACK, seed: 'a' }, { search });
+    await findIllustration({ persona: PREMIUM, fallbackKeywords: FALLBACK, seed: 'a', articleTitle: SANS_MARQUE, brands: BRANDS }, { search });
+    await findIllustration({ persona: REPARATION, fallbackKeywords: FALLBACK, seed: 'a', articleTitle: SANS_MARQUE, brands: BRANDS }, { search });
 
     expect(search.mock.calls.map((c) => c[0])).toEqual(['flagship smartphone', 'smartphone repair']);
   });
@@ -254,7 +271,7 @@ describe('findIllustration — mots-clés de la persona, puis repli', () => {
     // `interests` est un instrument de MESURE : « reparabilite » ne décrit
     // aucune photo. Les deux listes ne doivent jamais se confondre.
     const search = vi.fn(found);
-    await findIllustration({ persona: REPARATION, fallbackKeywords: FALLBACK, seed: 'a' }, { search });
+    await findIllustration({ persona: REPARATION, fallbackKeywords: FALLBACK, seed: 'a', articleTitle: SANS_MARQUE, brands: BRANDS }, { search });
 
     const query = search.mock.calls[0]![0];
     expect(REPARATION.image_keywords).toContain(query);
@@ -265,7 +282,7 @@ describe('findIllustration — mots-clés de la persona, puis repli', () => {
     const search = vi.fn(async (query: string) => (query === 'smartphone' ? found(query) : empty(query)));
 
     const outcome = await findIllustration(
-      { persona: PREMIUM, fallbackKeywords: FALLBACK, seed: 'a' },
+      { persona: PREMIUM, fallbackKeywords: FALLBACK, seed: 'a', articleTitle: SANS_MARQUE, brands: BRANDS },
       { search },
     );
 
@@ -278,7 +295,7 @@ describe('findIllustration — mots-clés de la persona, puis repli', () => {
     const search = vi.fn(empty);
 
     const outcome = await findIllustration(
-      { persona: PREMIUM, fallbackKeywords: FALLBACK, seed: 'a' },
+      { persona: PREMIUM, fallbackKeywords: FALLBACK, seed: 'a', articleTitle: SANS_MARQUE, brands: BRANDS },
       { search },
     );
 
@@ -289,7 +306,7 @@ describe('findIllustration — mots-clés de la persona, puis repli', () => {
     // `image_keywords: []` se lit « générique seulement » — un choix explicite.
     const search = vi.fn(found);
     await findIllustration(
-      { persona: { ...PREMIUM, image_keywords: [] }, fallbackKeywords: FALLBACK, seed: 'a' },
+      { persona: { ...PREMIUM, image_keywords: [] }, fallbackKeywords: FALLBACK, seed: 'a', articleTitle: SANS_MARQUE, brands: BRANDS },
       { search },
     );
 
@@ -297,12 +314,12 @@ describe('findIllustration — mots-clés de la persona, puis repli', () => {
   });
 
   it('une panne de Pexels ne déclenche PAS le repli : la panne n’est pas dans la requête', async () => {
-    const search = vi.fn(async (_query: string): Promise<Illustration[]> => {
+    const search = vi.fn(async (_query: string): Promise<Photo[]> => {
       throw new PexelsError('rate_limited', 'quota épuisé', 429);
     });
 
     const outcome = await findIllustration(
-      { persona: PREMIUM, fallbackKeywords: FALLBACK, seed: 'a' },
+      { persona: PREMIUM, fallbackKeywords: FALLBACK, seed: 'a', articleTitle: SANS_MARQUE, brands: BRANDS },
       { search },
     );
 
@@ -313,7 +330,7 @@ describe('findIllustration — mots-clés de la persona, puis repli', () => {
   it('ne réémet pas la même requête quand le générique tombe sur les mêmes mots', async () => {
     const search = vi.fn(empty);
     await findIllustration(
-      { persona: { ...PREMIUM, image_keywords: ['smartphone'] }, fallbackKeywords: ['smartphone'], seed: 'a' },
+      { persona: { ...PREMIUM, image_keywords: ['smartphone'] }, fallbackKeywords: ['smartphone'], seed: 'a', articleTitle: SANS_MARQUE, brands: BRANDS },
       { search },
     );
 
@@ -321,12 +338,12 @@ describe('findIllustration — mots-clés de la persona, puis repli', () => {
   });
 
   it('NE LÈVE JAMAIS, même sur une erreur qui n’est pas une PexelsError', async () => {
-    const search = vi.fn(async (_query: string): Promise<Illustration[]> => {
+    const search = vi.fn(async (_query: string): Promise<Photo[]> => {
       throw new TypeError('quelque chose d’inattendu');
     });
 
     await expect(
-      findIllustration({ persona: PREMIUM, fallbackKeywords: FALLBACK, seed: 'a' }, { search }),
+      findIllustration({ persona: PREMIUM, fallbackKeywords: FALLBACK, seed: 'a', articleTitle: SANS_MARQUE, brands: BRANDS }, { search }),
     ).resolves.toMatchObject({ kind: 'none' });
   });
 });

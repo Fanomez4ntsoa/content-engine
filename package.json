@@ -21,6 +21,7 @@
     "schedule:demo": "tsx src/schedule-demo.ts",
     "language:demo": "tsx src/language-demo.ts",
     "topic:demo": "tsx src/topic-demo.ts",
+    "brand:demo": "tsx src/brand-demo.ts",
     "scope:demo": "tsx src/scope-demo.ts"
   },
   "dependencies": {

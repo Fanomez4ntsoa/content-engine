@@ -31,6 +31,7 @@ import { loadPromptTemplate } from './generation/prompt.js';
 import { OllamaClient, OllamaError } from './generation/ollama-client.js';
 import { PexelsClient } from './illustration/pexels.js';
 import { findIllustration } from './illustration/illustrate.js';
+import { loadBrandConfig } from './illustration/brand.js';
 import { loadPipelineConfig } from './pipeline/settings.js';
 import { runPipeline, type PipelineEvent } from './pipeline/run.js';
 import { deliverPublications, type DeliveryEvent, type DeliveryRecord } from './delivery/deposit.js';
@@ -195,6 +196,11 @@ async function main(): Promise<number> {
   const pexelsConfig = loadPexelsConfig();
   const pexels = pexelsConfig === null ? null : new PexelsClient(pexelsConfig);
 
+  // La table des marques est lue MÊME sans clé Pexels : c'est une configuration
+  // du dépôt, et un fichier invalide doit se voir au démarrage, pas le jour où
+  // quelqu'un ajoutera la clé.
+  const brandConfig = loadBrandConfig();
+
   // Le client Gateway n'est construit QUE sur le chemin d'envoi : sans `--send`,
   // le `.env` n'a besoin de rien d'autre qu'`OLLAMA_MODEL`.
   const gateway = send ? new GatewayClient(loadConfig()) : null;
@@ -265,7 +271,17 @@ async function main(): Promise<number> {
             findIllustration(
               // La graine est l'`id` de l'article : deux articles n'ont pas la
               // même photo, et le même article rejoué garde la sienne.
-              { persona, fallbackKeywords: imageFallbackKeywords, seed: item.id },
+              //
+              // Le TITRE accompagne la persona depuis le Correctif 4 : c'est de
+              // lui que se lit la marque dont l'article parle, et donc les
+              // marques que le filtre écartera.
+              {
+                persona,
+                fallbackKeywords: imageFallbackKeywords,
+                seed: item.id,
+                articleTitle: item.title,
+                brands: brandConfig.brands,
+              },
               { search: pexels.search },
             ),
         }),

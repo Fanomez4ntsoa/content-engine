@@ -25,6 +25,7 @@ import { loadPromptTemplate } from './generation/prompt.js';
 import { OllamaClient } from './generation/ollama-client.js';
 import { PexelsClient } from './illustration/pexels.js';
 import { findIllustration } from './illustration/illustrate.js';
+import { loadBrandConfig } from './illustration/brand.js';
 import { loadPipelineConfig } from './pipeline/settings.js';
 import { runPipeline } from './pipeline/run.js';
 import { deliverPublications } from './delivery/deposit.js';
@@ -159,6 +160,11 @@ async function main(): Promise<number> {
   const pexelsConfig = loadPexelsConfig();
   const pexels = pexelsConfig === null ? null : new PexelsClient(pexelsConfig);
 
+  // La table des marques (Correctif 4) est lue au démarrage, avec les autres
+  // configurations : une boucle qui tourne toute la journée ne doit pas
+  // découvrir un JSON invalide à son troisième cycle.
+  const brandConfig = loadBrandConfig();
+
   console.log(`Ollama    : ${ollamaConfig.baseUrl} · modèle ${ollamaConfig.model}`);
   console.log(`Gateway   : ${loadConfig().gatewayUrl}`);
   console.log(`Personas  : ${personas.map((p) => p.slug).join(', ')}`);
@@ -208,7 +214,13 @@ async function main(): Promise<number> {
                   : {
                       illustrate: (item, persona) =>
                         findIllustration(
-                          { persona, fallbackKeywords: imageFallbackKeywords, seed: item.id },
+                          {
+                            persona,
+                            fallbackKeywords: imageFallbackKeywords,
+                            seed: item.id,
+                            articleTitle: item.title,
+                            brands: brandConfig.brands,
+                          },
                           { search: pexels.search },
                         ),
                     }),

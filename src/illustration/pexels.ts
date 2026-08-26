@@ -58,6 +58,25 @@ export interface Illustration {
 }
 
 /**
+ * Une photo telle qu'elle circule AVANT d'être retenue : l'illustration, plus
+ * les deux métadonnées où se lit une marque (Correctif 4).
+ *
+ * Elles ne partent JAMAIS dans le payload — `assemblePublication()` recopie
+ * `url` et `photographer` nommément, et le contrat §8bis.1 n'admet rien d'autre.
+ * Elles servent au filtre de cohérence de marque, puis sont oubliées.
+ *
+ * Le type reste distinct d'`Illustration` pour cette raison : ce qui sert à
+ * DÉCIDER n'est pas ce qui est PUBLIÉ. Les fondre ferait porter au payload des
+ * champs qui n'ont rien à y faire.
+ */
+export interface Photo extends Illustration {
+  /** Le texte alternatif. Peut être vide — Pexels ne le garantit pas. */
+  alt: string;
+  /** L'URL de la PAGE de la photo, dont le slug porte le titre d'origine. */
+  page: string;
+}
+
+/**
  * Enveloppe de `GET /v1/search`.
  *
  * `passthrough()` partout : l'API rend une quinzaine de champs (dimensions,
@@ -75,6 +94,28 @@ const SearchResponseSchema = z
         .object({
           photographer: z.string(),
           src: z.object({ large: z.string() }).passthrough(),
+          /**
+           * L'URL de la page — EXIGÉE, et c'est délibéré (Correctif 4).
+           *
+           * C'est là que vit l'essentiel du signal de marque : son slug est le
+           * titre d'origine du contributeur. Mesuré sur 496 photos, « iphone »
+           * y apparaît 48 fois contre 2 dans l'alt.
+           *
+           * La rendre optionnelle ferait dégénérer le filtre EN SILENCE le jour
+           * où Pexels changerait d'enveloppe : plus aucune marque détectée, donc
+           * plus rien d'écarté, et des iPhone reviendraient sur les articles
+           * Pixel sans qu'une ligne de journal le dise. Exigée, ce jour-là la
+           * recherche échoue bruyamment — et un post sans photo est un incident
+           * bénin (contrat §8bis.3), contrairement à un post mal illustré.
+           */
+          url: z.string(),
+          /**
+           * Le texte alternatif — TOLÉRÉ absent, à l'inverse.
+           *
+           * Il n'apporte qu'un appoint (2 « iphone » contre 48 dans le slug), et
+           * Pexels le rend parfois `null`. Le perdre ne casse pas le filtre.
+           */
+          alt: z.string().nullable().optional(),
         })
         .passthrough(),
     ),
@@ -98,7 +139,7 @@ const SearchResponseSchema = z
 const VARIANT = 'large' as const;
 
 /** Signature minimale dont dépend l'illustrateur — c'est elle qu'on mocke en test. */
-export type PhotoSearcher = (query: string) => Promise<Illustration[]>;
+export type PhotoSearcher = (query: string) => Promise<Photo[]>;
 
 export class PexelsClient {
   private readonly config: PexelsConfig;
@@ -170,8 +211,13 @@ export class PexelsClient {
     }
 
     return parsed.data.photos
-      .map((photo) => ({ url: photo.src[VARIANT], photographer: photo.photographer }))
-      .filter((photo): photo is Illustration => isUsable(photo));
+      .map((photo) => ({
+        url: photo.src[VARIANT],
+        photographer: photo.photographer,
+        alt: photo.alt ?? '',
+        page: photo.url,
+      }))
+      .filter((photo): photo is Photo => isUsable(photo));
   };
 }
 

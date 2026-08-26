@@ -10,7 +10,8 @@ Le Content Engine est la partie « moteur IA » du projet. La partie « platefor
 encore déployée en prod** (choix assumé : on déploie tout ensemble quand le
 moteur est prêt). Les deux communiquent via le contrat `docs/CONTRACT.md`.
 
-Branche de travail actuelle : `feat/pexels-image` (partie de `feat/structured-source`).
+Branche de travail actuelle : `fix/image-brand-coherence` (partie de `feat/pexels-image`).
+NON COMMITÉE — en attente de validation.
 
 ## Lots du Content Engine
 
@@ -635,8 +636,9 @@ Le LLM n'a écrit ni URL ni nom de média — la règle n°4 du prompt tient, et
 1. **Deux posts hors périmètre éditorial.** post_id 44 = Steam Deck OLED (une console portable),
    post_id 45 = un live Twitch (une émission, pas un produit). Le Correctif 3 ne vise que les
    **PC portables** : ces deux familles passent. C'est une mesure, pas une intuition — matière à
-   un Correctif 4 dans la méthode D.20 (retirer le morceau qui désigne l'objet, puis regarder
+   un **Correctif 5** dans la méthode D.20 (retirer le morceau qui désigne l'objet, puis regarder
    s'il reste un téléphone). Ne pas l'écrire avant d'avoir compté sur la base, comme pour D.20.
+   (Le numéro 4 est pris par la cohérence de marque des images — voir plus bas.)
 2. **Le garde-fou anti-copie n'est pas déterministe, et c'est attendu.** L'article « Android
    Auto » a été rejeté `verbatim_copy` (14 mots ordinaires) au dry-run, puis accepté au run réel
    sous le même seuil — `OLLAMA_TEMPERATURE = 0.4`, les tirages diffèrent. Son corps reste assez
@@ -687,6 +689,53 @@ sur R2 et affiche « Photo : X / Pexels ». Ce lot-ci fait l'émission côté mo
 **Reste à faire : la démo réelle.** Pré-requis à contrôler à la main (D.22, contrat §8bis.5) —
 Laravel sur `feat/post-image`, migration 3a jouée, stockage média opérationnel, kill switch
 ouvert, secret aligné. `/health` ne distingue PAS un Gateway à jour d'un Gateway antérieur.
+
+## Correctif 4 — cohérence de marque des images (NON COMMITÉ, en attente de validation)
+
+**Le grief.** Les images étaient choisies par mot-clé générique de persona
+(« premium smartphone »…), et ces mots-clés ramènent des téléphones de marque
+identifiable. Un article sur le Pixel 11 pouvait recevoir une photo d'iPhone.
+
+**Mesuré avant de coder** (2026-08-26, API Pexels réelle, 496 photos distinctes
+issues des 10 mots-clés effectivement configurés) :
+
+| Ce qui a été mesuré | Résultat |
+|---|---|
+| Marques dans les résultats de `premium smartphone` | **8 photos sur 15** nomment une marque |
+| Où la marque est lisible | le **slug** : « iphone » 48 fois, contre 2 dans l'alt |
+| Faux positifs sur le photographe | « Nothing Ahead », « Google DeepMind », « Bullet Honore » |
+| Photos anonymes disponibles | **646 sur 799** — jamais moins de 10 survivantes sur 15 |
+| Recherche PAR PRODUIT | **impossible** : numéro ignoré, 1 seule photo de Pixel sur Pexels |
+| Extraction depuis le titre | fiable ; 8 articles sur 444 verraient l'extrait ajouter une marque |
+
+**La solution** : un filtre NÉGATIF. On n'essaie pas de trouver la bonne marque
+(prouvé impossible), on écarte celles qui ne sont pas celles de l'article. Voir
+CLAUDE.md **D.23** pour le raisonnement complet et les cinq décisions.
+
+**Ce qui a été livré** :
+
+- `config/brands.json` — UNE table de marques, lue des deux côtés ;
+- `src/illustration/brand.ts` — détection et filtre, réutilise `normalizeText` /
+  `containsTerm` du scoring (pas de seconde implémentation) ;
+- `src/illustration/pexels.ts` — transporte désormais `alt` et l'URL de page.
+  L'URL de page est **exigée** par le schéma : la rendre optionnelle ferait
+  dégénérer le filtre en silence si Pexels changeait d'enveloppe ;
+- `src/illustration/illustrate.ts` — filtre AVANT le tirage, repli inchangé ;
+- `tests/brand.test.ts` — 26 tests, fixtures tirées des réponses réelles ;
+- `npm run brand:demo` — l'avant/après sur la vraie base.
+
+**Démo réelle du 2026-08-26** : sur les 17 candidats du jour, **4 auraient reçu
+une illustration de marque incohérente** (un Galaxy et un iPhone sur des articles
+sans marque, un Samsung sur un article Apple, un Realme sur un article sans
+marque). Les 13 autres sont inchangés — le filtre ne touche à rien quand il n'y
+a rien à corriger.
+
+**Ce qui reste ouvert** : Unsplash n'a pas pu être mesuré (pas de clé), et ses
+API Guidelines **exigent le hotlinking** de `photo.urls` — ce qui contredit
+frontalement l'architecture du Gateway, qui télécharge et ré-héberge (D.22).
+À trancher avant tout chantier Unsplash. Question de droit des marques signalée,
+non tranchée : illustrer un article avec un produit de marque identifiable relève
+de l'usage informationnel, mais la licence de la banque ne couvre que la photo.
 
 ## Décision d'architecture à respecter — Personas éditoriales (NE PAS implémenter maintenant)
 

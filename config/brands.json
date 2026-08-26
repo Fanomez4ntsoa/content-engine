@@ -1,0 +1,31 @@
+{
+  "_comment": "Correctif 4 — COHÉRENCE DE MARQUE de l'illustration. UNE SEULE table, lue des DEUX côtés : la marque de l'article (son titre) et la marque nommée dans les métadonnées d'une photo Pexels. C'est le point entier du fichier — deux listes séparées divergeraient au premier constructeur ajouté, exactement l'impasse de CLAUDE.md D.11. Mesuré le 2026-08-26 sur 496 photos réelles issues des 10 mots-clés effectivement configurés : la marque est massivement dans le SLUG de la page (iphone : 48 occurrences dans le slug contre 2 dans l'alt ; samsung : 14 contre 3), parce que le slug est le titre d'origine du contributeur alors que l'alt est une description générée qui évite les noms de marques. Les deux sont lus, jamais le nom du PHOTOGRAPHE — mesuré : « Nothing Ahead », « Google DeepMind » et « Bullet Honore » sont des noms de gens, et les prendre pour des marques écarterait trois photos parfaitement anonymes.",
+
+  "_comment_absents": "CE QUI EST VOLONTAIREMENT ABSENT, et chaque absence est une mesure. « android » : 19 photos du corpus le portent dans leur slug et c'est un SYSTÈME, pas une marque — l'inscrire écarterait 19 photos anonymes sans rien gagner. « note » : zéro occurrence mesurée, et le mot est trop courant pour le risque (« notebook », « notes »). « mi » (Xiaomi Mi) : zéro occurrence, deux lettres, ingérable. « moto » seul : c'est un DEUX-ROUES en français, et nos titres sont français — seules « motorola » et « moto g » comptent. « nothing » seul : le photographe « Nothing Ahead » est prolifique sur Pexels, seule la locution « nothing phone » est retenue.",
+
+  "_comment_erreur": "LE SENS DE L'ERREUR EST INVERSE DE CELUI DE D.19 ET D.20, et c'est délibéré. Là-bas, en cas de doute on GARDE, parce qu'écarter un bon article est une perte sèche. Ici, en cas de doute on ÉCARTE : le stock de téléphones anonymes est énorme (mesuré : 646 photos anonymes sur 799 résultats, et jamais moins de 10 survivantes sur les 15 d'une page), donc écarter une photo de trop ne coûte rien, alors que laisser passer une marque concurrente est précisément le défaut qu'on corrige. C'est pourquoi « apple » y figure malgré le fruit : sur les 496 photos mesurées, ses 10 occurrences désignent toutes la marque, et si un jour une pomme passait, on perdrait une photo sur soixante.",
+
+  "brands": {
+    "apple": ["apple", "iphone", "ipad", "macbook", "airpods"],
+    "samsung": ["samsung", "galaxy"],
+    "google": ["pixel"],
+    "xiaomi": ["xiaomi", "redmi", "poco"],
+    "oppo": ["oppo"],
+    "oneplus": ["oneplus", "one plus"],
+    "huawei": ["huawei"],
+    "honor": ["honor"],
+    "motorola": ["motorola", "moto g"],
+    "nokia": ["nokia"],
+    "sony": ["sony", "xperia"],
+    "realme": ["realme"],
+    "vivo": ["vivo"],
+    "nothing": ["nothing phone"],
+    "fairphone": ["fairphone"],
+    "asus": ["zenfone", "rog phone"],
+    "htc": ["htc"],
+    "lg": ["lg"],
+    "infinix": ["infinix"],
+    "tecno": ["tecno"],
+    "blackberry": ["blackberry"]
+  }
+}

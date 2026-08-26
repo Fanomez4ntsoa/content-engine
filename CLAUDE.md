@@ -78,6 +78,7 @@ src/
   illustration/         Visuel 3b — image d'illustration
     pexels.ts           client Pexels (fetch natif) — cherche, ne décide de rien
     illustrate.ts       mots-clés de la persona, puis repli générique
+    brand.ts            Correctif 4 — filtre négatif de cohérence de marque
   scheduler/            CE-Lot 5 — couche temporelle
     settings.ts         config/scheduler.json : veille, seuil de rattrapage, plafond du jour
     state.ts            état persistant (dernier cycle + compteur du jour), écriture atomique
@@ -88,6 +89,7 @@ src/
   language-demo.ts      Correctif 1 — le garde-fou de langue sur le cas réel, sans rien contacter
   topic-demo.ts         Correctif 2 — la dédup par sujet sur le cas réel, sans rien contacter
   scope-demo.ts         Correctif 3 — le périmètre sur le cas réel + la vraie base, sans rien contacter
+  brand-demo.ts         Correctif 4 — l'avant/après de la cohérence de marque sur la vraie base
 prompts/draft-fr.md     le template de génération (voir D.7)
 config/feeds.json       la liste des flux
 config/personas.json    les personas éditoriales
@@ -95,6 +97,7 @@ config/scoring.json     poids, fraîcheur, seuil, vocabulaire du domaine, marque
 config/pipeline.json    plafond de génération, budget de tentatives, licence déclarée
 config/scheduler.json   cadence de veille, seuil de rattrapage, plafond quotidien
 config/topics.json      seuil de recouvrement et mots vides de la dédup par sujet
+config/brands.json      Correctif 4 — la table des marques, lue des DEUX côtés
                         (les mots-clés d'image vivent dans config/personas.json)
 tests/                  vitest, aucun réseau ni LLM requis
 docs/CONTRACT.md        copie du contrat v1 (voir G)
@@ -613,6 +616,87 @@ avant comme après §8bis : un Gateway antérieur jette `image` et répond 201. 
 illustration, sans erreur, sans journal. C'est bénin — aucun contenu n'est perdu, contrairement
 à la source — mais cela se paie au même endroit : **Laravel d'abord, ce moteur ensuite.**
 
+### 23. On ne cherche pas la bonne marque — on écarte les mauvaises
+
+Mesuré : les images étaient choisies par mot-clé générique de persona, et ces
+mots-clés ramènent des téléphones de marque IDENTIFIABLE. Sur l'API réelle,
+« premium smartphone » rend **8 photos sur 15** dont les métadonnées nomment une
+marque (iPhone 12 Pro, Galaxy S22). Un article sur le Pixel 11 pouvait donc
+s'illustrer d'un iPhone. Repassage des 17 candidats d'une journée réelle :
+**4 auraient reçu une marque incohérente.**
+
+**Ce que la mesure a réfuté, et c'est le cœur du correctif.** L'idée naturelle
+est de chercher LA BONNE marque — la photo du produit dont parle l'article.
+C'est impossible sur Pexels, et pas faute de savoir formuler la requête :
+
+- **le numéro de modèle n'est pas honoré.** « Google Pixel 11 », « Google
+  Pixel 42 » et « Google Pixel 999 » rendent les mêmes trois photos de tête. Le
+  4ᵉ résultat de « Pixel 11 » est un téléphone quelconque affichant le logo
+  **Android 11** — le nombre a accroché une version d'OS ;
+- **le fonds produit n'existe pas.** Sur 80 résultats par marque : **1** photo
+  nommant un modèle de Pixel, 3 un Galaxy, 2 un iPhone, **0** un Fairphone ;
+- **donc le repli « génération précédente » n'a pas d'objet** : il n'y a rien
+  vers quoi se replier. Et l'unique photo de Pixel sortant en tête de CHAQUE
+  requête Pixel, s'en servir installerait la monotonie que D.22.6 écarte.
+
+D'où le sens du filtre, et il est **négatif** : on écarte les photos qui nomment
+une marque absente du titre. C'est ce que le stock permet — **646 photos
+anonymes sur 799** résultats mesurés, et jamais moins de 10 survivantes sur les
+15 d'une page. Cinquième application de D.8 : aucun LLM ne juge une marque.
+
+Cinq décisions, et elles se tiennent :
+
+1. **La marque se lit dans le SLUG, et accessoirement dans l'alt.** Mesuré sur
+   496 photos : « iphone » apparaît **48 fois dans le slug contre 2 dans l'alt**,
+   « samsung » 14 contre 3. Le slug est le titre d'origine du contributeur, l'alt
+   une description générée qui évite les noms de marques. Ne lire que l'alt
+   manquerait presque tout.
+2. **Le nom du PHOTOGRAPHE n'est jamais lu.** Trois faux positifs réels dans le
+   corpus : « Nothing Ahead », « Google DeepMind », « Bullet Honore ». Ce sont
+   des gens.
+3. **UNE table pour les deux côtés** (`config/brands.json`) : le même « pixel »
+   reconnaît la marque d'un titre français et celle d'un slug anglais. Deux
+   listes divergeraient au premier constructeur ajouté — c'est D.11. Et
+   `domain_terms` ne peut pas servir ici : il répond à « cet article parle-t-il
+   de téléphones ? », pas « de quelle marque ? », et porte « android », « 5g »,
+   « forfait ».
+4. **Le TITRE seul, jamais l'extrait.** Re-mesuré sur les 444 articles : lire
+   l'extrait ajoute des marques à 8 d'entre eux, et le cas qui tranche est « Le
+   test du smartphone Google Pixel 11 Pro a rejoint notre comparatif » — titre →
+   `google`, titre + extrait → `google, oppo`. Lire l'extrait ferait AUTORISER
+   une photo d'Oppo sur un article Pixel. Même décision qu'en D.19, même raison.
+5. **Le sens de l'erreur est INVERSE de D.19 et D.20, et c'est délibéré.** Là-bas
+   on garde en cas de doute, parce qu'écarter un bon article est une perte sèche.
+   Ici on écarte : le stock anonyme est tel qu'une photo de trop ne coûte rien,
+   alors qu'une marque concurrente est le défaut qu'on corrige. C'est pourquoi
+   « apple » figure dans la table malgré le fruit.
+
+**Trois choses volontairement absentes de la table, chacune mesurée.**
+« android » : c'est un SYSTÈME, 19 photos anonymes du corpus le portent dans leur
+slug et l'inscrire les écarterait toutes. « note » et « mi » : zéro occurrence, et
+des mots trop courants. « moto » seul : en français c'est un **deux-roues**, et
+nos titres sont français — seules « motorola » et « moto g » comptent.
+
+**Le repli ne coûte aucune ligne, et c'est voulu.** Une page vidée par le filtre
+est traitée comme une page vide : la seconde requête — le repli générique du
+Visuel 3b — sert d'élargissement. Si elle ne donne rien non plus, **pas
+d'image**. JAMAIS une marque concurrente faute de mieux : ce serait publier
+exactement ce que le correctif retire, et un post sans photo est explicitement
+valide (§8bis.3).
+
+**⚠️ Ce correctif NE ROUVRE PAS le piège « objet » de D.20**, et c'est
+structurel, pas une précaution. Un article sur la Pixel Watch nomme bien
+`google` ; le filtre en tire la seule conséquence qu'il sache tirer — écarter
+Apple et Samsung — et **la requête reste le mot-clé de la persona, inchangée**.
+Le filtre ne sait qu'ÔTER : il n'ajoute aucune recherche, donc il ne peut pas
+aller chercher un téléphone pour une montre. Un test le verrouille.
+
+Ce qui n'est PAS attrapé, et c'est assumé : une photo de marque que ses
+métadonnées ne nomment pas. Le Pixel 9 en tête de « Google Pixel » est reconnu
+parce que son slug le dit ; un iPhone photographié sans être nommé passe pour
+anonyme. Il faudrait reconnaître un produit sur une image — c'est-à-dire
+précisément ce que D.8 interdit à cette couche.
+
 ---
 
 ## E. Commandes
@@ -632,6 +716,7 @@ npm run schedule:demo  # CE-Lot 5 : une journée entière à temps simulé (ni r
 npm run language:demo  # Correctif 1 : le garde-fou de langue sur le cas réel (fonction pure, ne contacte rien)
 npm run topic:demo     # Correctif 2 : la dédup par sujet sur le cas réel (fonction pure, ne contacte rien)
 npm run scope:demo     # Correctif 3 : le périmètre, cas réels + repassage de la vraie base (lecture seule)
+npm run brand:demo     # Correctif 4 : cohérence de marque, avant/après sur la vraie base (lit Pexels, n'écrit rien)
 ```
 
 `npm run generate` accepte un sélecteur : `-- <uuid>` pour un SourceItem précis, `-- 3` pour le
