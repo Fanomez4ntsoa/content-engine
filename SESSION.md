@@ -11,7 +11,6 @@ encore déployée en prod** (choix assumé : on déploie tout ensemble quand le
 moteur est prêt). Les deux communiquent via le contrat `docs/CONTRACT.md`.
 
 Branche de travail actuelle : `fix/image-brand-coherence` (partie de `feat/pexels-image`).
-NON COMMITÉE — en attente de validation.
 
 ## Lots du Content Engine
 
@@ -26,7 +25,8 @@ NON COMMITÉE — en attente de validation.
 | Correctif 2 | Déduplication par sujet (pas deux posts sur le même produit dans la journée) | ✅ f868f7a — commité |
 | Correctif 3 | Périmètre : écarte les ordinateurs portables (on reste sur le mobile) | ✅ f5509b7 — commité |
 | Visuel 1b | Source en champ structuré, retirée du body | ✅ 5c85980 — **prouvé en réel le 2026-08-25** |
-| Visuel 3b | Illustration Pexels par persona (URL + photographe) | 🔄 codé et testé — **démo réelle en attente de feu vert** |
+| Visuel 3b | Illustration Pexels par persona (URL + photographe) | ✅ 28e28aa — **prouvé en réel le 2026-08-26** (posts 47-51) |
+| Correctif 4 | Cohérence de marque de l'illustration (filtre négatif) | ✅ b2b0c7b — commité, né du constat de la démo 3b |
 
 ⚠️ Le lot 5 a corrigé l'intitulé du lot : **pas** de collecte nocturne à 02:00. La machine est un
 PC de bureau éteint la nuit — voir `CLAUDE.md` D.15.
@@ -657,7 +657,7 @@ Le LLM n'a écrit ni URL ni nom de média — la règle n°4 du prompt tient, et
 - Les 5 posts de démo sont en `pending_review` : c'est sur `/admin/automation` que se vérifie le
   rendu du lien « Source : … », qui est le but visible du lot.
 
-## Visuel Lot 3b — l'illustration Pexels (codé, pas encore prouvé en réel)
+## Visuel Lot 3b — l'illustration Pexels (commité `28e28aa`, PROUVÉ EN RÉEL le 2026-08-26)
 
 Côté Laravel, le lot 3a (`feat/post-image`, commit `3a4c53a4`) accepte `image: { url,
 photographer }`, télécharge sous protection SSRF stricte (`images.pexels.com` seul), ré-héberge
@@ -686,15 +686,41 @@ sur R2 et affiche « Photo : X / Pexels ». Ce lot-ci fait l'émission côté mo
   limite connue du garde-fou, pas un défaut du code : rien ne protège contre une photo
   hors sujet rendue avec aplomb.
 
-**Reste à faire : la démo réelle.** Pré-requis à contrôler à la main (D.22, contrat §8bis.5) —
-Laravel sur `feat/post-image`, migration 3a jouée, stockage média opérationnel, kill switch
-ouvert, secret aligné. `/health` ne distingue PAS un Gateway à jour d'un Gateway antérieur.
+**La démo réelle a eu lieu — 5 posts illustrés déposés, `post_id` 47 à 51.** Ce qui a été
+constaté de l'autre côté du contrat :
 
-## Correctif 4 — cohérence de marque des images (NON COMMITÉ, en attente de validation)
+- les journaux Laravel portent `automation.image.stored` — donc le Gateway a bien **téléchargé**
+  chaque image, il ne s'est pas contenté de créer le post. C'est le seul témoin qui fasse foi :
+  un `201` ne prouve rien sur l'image (D.22.2), et la réponse ne porte volontairement aucun champ
+  d'image ;
+- les fichiers sont **ré-hébergés sur R2**, l'URL Pexels n'est jamais servie au public ;
+- l'**attribution est affichée** (« Photo : X / Pexels »), comme l'exige la licence.
 
-**Le grief.** Les images étaient choisies par mot-clé générique de persona
-(« premium smartphone »…), et ces mots-clés ramènent des téléphones de marque
-identifiable. Un article sur le Pixel 11 pouvait recevoir une photo d'iPhone.
+Les pré-requis de D.22 et du contrat §8bis.5 étaient donc bien réunis ce jour-là (Laravel sur
+`feat/post-image`, migration 3a jouée, stockage média opérationnel, kill switch ouvert, secret
+aligné). Ils restent à contrôler **à la main** avant toute nouvelle démo : `/health` ne distingue
+PAS un Gateway à jour d'un Gateway antérieur, et c'est un angle mort permanent, pas une étape
+franchie une fois pour toutes.
+
+**Ce que cette démo a révélé, et qui a produit le Correctif 4.** Les images étaient cohérentes
+avec la PERSONA mais pas avec l'ARTICLE : un post sur le Pixel 11 pouvait porter une photo
+d'iPhone. Le lot 3b était donc juste sur ce qu'il prétendait faire — chercher une illustration par
+mots-clés — et c'est la mesure sur ces 5 posts réels qui a montré ce qu'il ne faisait pas. Voir la
+section suivante.
+
+⚠️ **Le code de `28e28aa` est exactement celui qui a tourné à cette démo.** Le commit a été
+reconstitué après coup, en retirant d'un arbre de travail mixte les modifications du Correctif 4 ;
+`src/illustration/pexels.ts` et `illustrate.ts` ont été vérifiés **byte-identiques** à l'état
+d'avant ces modifications, et les sites d'appel de `pipeline.ts` / `schedule.ts` avec eux.
+
+## Correctif 4 — cohérence de marque des images (commité `b2b0c7b`)
+
+**Le grief, et il vient d'une observation réelle.** Constaté sur les 5 posts illustrés
+de la démo du 3b (`post_id` 47-51, 2026-08-26) : les images étaient choisies par
+mot-clé générique de persona (« premium smartphone »…), et ces mots-clés ramènent
+des téléphones de marque identifiable. Un post sur le Pixel 11 portait une photo
+d'iPhone. Cohérent avec la persona, incohérent avec l'article — et décrédibilisant
+pour un compte éditorial.
 
 **Mesuré avant de coder** (2026-08-26, API Pexels réelle, 496 photos distinctes
 issues des 10 mots-clés effectivement configurés) :
@@ -842,13 +868,15 @@ contrat + schéma + affichage (autant faire les migrations d'un coup) :
    plus haut. Le refus du raccourcisseur externe (TinyURL/Bitly) tient toujours :
    perte de transparence + dépendance fragile + tracking.
 
-3. ~~**Images sur les posts**~~ → **FAIT côté code, sorti de la Phase 10.** Livré en Visuel
+3. ~~**Images sur les posts**~~ → **FAIT ET PROUVÉ EN RÉEL, sorti de la Phase 10.** Livré en Visuel
    Lot 3a (Laravel : contrat §8bis, `image_path` + `image_photographer`, téléchargement
    SSRF-safe, R2, crédit affiché) et Visuel Lot 3b (ce dépôt). La voie retenue est bien celle
    qui était prévue — banque libre de droits (Pexels), recherche par mots-clés, **jamais**
    l'image de l'article source. Une précision par rapport à la prévision ci-dessous : cela
    n'a PAS rouvert `media` ni demandé une v2 du contrat — `image` est un champ distinct, et
-   une révision rétro-compatible de la v1. Texte d'origine, pour mémoire :
+   une révision rétro-compatible de la v1. Prouvé en réel le 2026-08-26 (posts 47-51,
+   `automation.image.stored`, fichiers sur R2, crédit affiché) — et c'est cette démo qui a
+   révélé l'incohérence de marque, d'où le Correctif 4. Texte d'origine, pour mémoire :
    casser la monotonie du feed texte-seul. NE PAS reprendre l'image de l'article source
    (contrefaçon, traçable, risqué). Voie retenue : banque d'images libres de
    droits (Unsplash/Pexels via API) — image générique pertinente par mots-clés,
@@ -862,3 +890,12 @@ contrat + schéma + affichage (autant faire les migrations d'un coup) :
 À chaque reprise de session : lire ce fichier pour l'état, `CLAUDE.md` pour les
 règles, `docs/CONTRACT.md` si on touche à l'envoi/signature. Ne pas re-deviner le
 contexte.
+
+⚠️ **Mais ce fichier peut être PÉRIMÉ, et il l'a déjà été.** Ce qui a été fait à la
+main entre deux sessions — une démo réelle, un dépôt, une migration jouée — n'y
+figure pas encore. Avant d'affirmer qu'un lot n'est pas prouvé, DEMANDER plutôt que
+recopier le « reste à faire » : le 2026-08-26, la démo bout en bout du Visuel 3b
+était faite depuis plusieurs heures alors que ce fichier l'annonçait encore en
+attente, et l'erreur est allée jusque dans un message de commit. C'est exactement le
+piège que `CLAUDE.md` G décrit pour la copie du contrat — « une copie périmée est un
+piège actif » —, et il vaut pour ce document-ci.

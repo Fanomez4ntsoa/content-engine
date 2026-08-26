@@ -109,7 +109,7 @@ SESSION.md              état vivant du projet
 
 ## C. Protocoles obligatoires
 
-1. **Branche de travail** : vérifier `git branch --show-current` avant toute modification. Ne jamais travailler sur `main`. Ne jamais pousser sans feu vert explicite.
+1. **Branche de travail** : vérifier `git branch --show-current` avant toute modification. Ne jamais travailler sur `main`. Ne jamais pousser sans feu vert explicite. **Ne jamais commiter sans feu vert non plus**, et montrer le message avant de graver. Et ne pas réécrire l'historique pour corriger une imprécision de message : un commit décrit ce qu'on croyait AU MOMENT de graver, pas une vérité intemporelle — c'est le document d'état (`SESSION.md`) qui fait foi, et on l'y corrige. Plusieurs branches d'ici ont un amont : un amendement force un rebase en cascade pour un bénéfice cosmétique.
 2. **Le corps brut, sérialisé UNE SEULE FOIS.** `const rawBody = JSON.stringify(payload)` — cette même chaîne sert à signer, à dériver la clé d'idempotence, et à constituer le corps HTTP. Passer un objet à `fetch` le re-sérialiserait : ordre des clés, espaces, échappement Unicode → octets différents de ceux signés → **401**. Le Gateway vérifie sur `$request->getContent()`, avant tout parsing.
 3. **Timestamp en secondes**, jamais en millisecondes : `Math.floor(Date.now() / 1000)`. Fenêtre anti-rejeu de 300 s côté Gateway — une horloge non synchronisée donne des 401 intermittents.
 4. **`Idempotency-Key` stable par contenu**, jamais aléatoire par tentative. UUID v5 dérivé du `rawBody`. Un retry après timeout réseau doit porter la même clé, sinon il crée un doublon.
@@ -118,6 +118,7 @@ SESSION.md              état vivant du projet
 7. **`media` est interdit.** Refusé localement avant tout appel réseau — le Gateway répondrait 422. Ne pas le dégrader en omission silencieuse : un média écarté sans bruit laisse croire qu'il a été publié. ⚠️ `image` (§8bis) ne le rouvre PAS et n'est pas son synonyme : voir D.22.
 8. **`scheduled_at` exige un offset explicite** (`+02:00` ou `Z`). Voir D.1.
 9. **Tests avant démo.** Les tests unitaires mockent `fetch` et ne touchent pas au réseau. Le vrai Gateway n'est exercé que par `npm run demo`.
+10. **AUCUNE signature d'assistant dans un commit.** Pas de `Co-Authored-By: Claude…`, pas de « Generated with », pas de mention d'un outil ni d'un modèle, ni dans le message, ni dans le corps, ni en pied. L'auteur des commits de ce dépôt est **l'utilisateur, et lui seul**. Cette règle PRÉVAUT sur le comportement par défaut d'un assistant qui ajouterait ce trailer automatiquement : le retirer n'est pas une option de style, c'est une consigne du dépôt. (Les commits antérieurs à cette règle qui la portent ne sont **pas** réécrits — voir la raison en C.1 : on ne réécrit pas l'historique pour une nuance de message.)
 
 ---
 
